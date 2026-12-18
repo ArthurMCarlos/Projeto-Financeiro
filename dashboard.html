@@ -4,13 +4,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="theme-color" content="#2563EB">
+    <meta name="theme-color" content="#e8e9e3">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <link rel="icon" href="https://img.icons8.com/?size=100&id=aTrrRPCUiwd6&format=png&color=000000"type="image/png">
-    <title>Dashboard - Organização Financeira</title>
+    <link rel="icon" href="./fluxy.svg">
+    <title>Dashboard - Fluxy</title>
     <link rel="stylesheet" href="./dashboard.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="./fluxy.css">
+    <script src="./icons.js"></script>
 </head>
 
 <body>
@@ -19,7 +21,7 @@
         <aside class="sidebar">
             <div class="sidebar-header">
                 <div class="sidebar-brand">
-                    <div class="brand-mark">FX</div>
+                    <span class="brand-mark" aria-hidden="true"></span>
                     <h1 class="brand-text">Fluxy</h1>
                 </div>
                 <button id="sidebarCollapseBtn" class="btn-icon sidebar-collapse-btn" title="Recolher menu" aria-label="Recolher menu">
@@ -31,48 +33,48 @@
             </div>
             <nav class="sidebar-nav">
                 <span class="nav-group-label">Principal</span>
-                <a href="#" class="nav-item active" data-page="overview">
+                <a aria-label="Visão Geral" title="Visão Geral" href="#" class="nav-item active" data-page="overview">
                     <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg></span>
                     <span class="nav-text">Visão Geral</span>
                 </a>
 
                 <span class="nav-group-label">Movimentações</span>
-                <a href="#" class="nav-item" data-page="incomes">
+                <a aria-label="Receitas" title="Receitas" href="#" class="nav-item" data-page="incomes">
                     <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5m0 0l-6 6m6-6l6 6"/></svg></span>
                     <span class="nav-text">Receitas</span>
                 </a>
-                <a href="#" class="nav-item" data-page="expenses">
+                <a aria-label="Despesas" title="Despesas" href="#" class="nav-item" data-page="expenses">
                     <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14m0 0l-6-6m6 6l6-6"/></svg></span>
                     <span class="nav-text">Despesas</span>
                 </a>
 
                 <span class="nav-group-label">Planejamento</span>
-                <a href="#" class="nav-item" data-page="budgets">
+                <a aria-label="Orçamentos" title="Orçamentos" href="#" class="nav-item" data-page="budgets">
                     <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg></span>
                     <span class="nav-text">Orçamentos</span>
                 </a>
-                <a href="#" class="nav-item" data-page="accounts">
+                <a aria-label="Contas" title="Contas" href="#" class="nav-item" data-page="accounts">
                     <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></span>
                     <span class="nav-text">Contas</span>
                 </a>
-                <a href="#" class="nav-item" data-page="goals">
+                <a aria-label="Metas" title="Metas" href="#" class="nav-item" data-page="goals">
                     <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.5 6.5L21 9l-5 4.5L17.5 21 12 17.5 6.5 21 8 13.5 3 9l6.5-.5Z"/></svg></span>
                     <span class="nav-text">Metas</span>
                 </a>
-                <a href="#" class="nav-item" data-page="categories">
+                <a aria-label="Categorias" title="Categorias" href="#" class="nav-item" data-page="categories">
                     <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.6 12.1L12.9 4.4a2 2 0 0 0-1.4-.6H5a1 1 0 0 0-1 1v6.5a2 2 0 0 0 .6 1.4l7.7 7.7a1 1 0 0 0 1.4 0l6.9-6.9a1 1 0 0 0 0-1.4Z"/><circle cx="8.5" cy="8.5" r="1.2"/></svg></span>
                     <span class="nav-text">Categorias</span>
                 </a>
 
                 <span class="nav-group-label">Análises</span>
-                <a href="#" class="nav-item" data-page="reports">
+                <a aria-label="Relatórios" title="Relatórios" href="#" class="nav-item" data-page="reports">
                     <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v4H4zM4 12h10v8H4z"/></svg></span>
                     <span class="nav-text">Relatórios</span>
                 </a>
             </nav>
             <div class="sidebar-footer">
-                <button id="themeToggle" class="btn-icon" title="Alternar tema">🌙</button>
-                <button id="logoutBtn" class="btn-secondary">
+                <button id="themeToggle" class="btn-icon" title="Alternar tema" aria-label="Alternar tema"><svg aria-hidden="true" class="flux-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg></button>
+                <button id="logoutBtn" aria-label="Sair" title="Sair" class="btn-secondary">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="logout-icon"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>
                     <span class="logout-text">Sair</span>
                 </button>
@@ -87,13 +89,13 @@
             <!-- Header -->
             <header class="header">
                 <div class="header-left">
-                    <button id="menuToggle" class="mobile-menu-btn" aria-label="Abrir menu" onclick="toggleSidebar()">☰</button>
-                    <h2 id="pageTitle">Visão Geral</h2>
+                    <button id="menuToggle" class="mobile-menu-btn" aria-label="Abrir menu" onclick="toggleSidebar()"><svg aria-hidden="true" class="flux-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+                    <div><h2 id="pageTitle">Visão Geral</h2><time id="today"></time></div>
                 </div>
                 <div class="header-right">
                     <div class="quick-add">
-                        <button id="quickAddBtn" class="btn-primary quick-add-btn" aria-haspopup="true" aria-expanded="false">
-                            <span class="quick-add-plus">+</span><span class="quick-add-label">Novo lançamento</span>
+                        <button aria-label="Novo lançamento" id="quickAddBtn" class="btn-primary quick-add-btn" aria-haspopup="true" aria-expanded="false">
+                            <span class="quick-add-plus">+</span><span class="quick-add-label">Novo</span>
                         </button>
                         <div id="quickAddMenu" class="quick-add-menu">
                             <button type="button" id="quickAddIncome" class="quick-add-option">
@@ -108,7 +110,7 @@
                     </div>
                     <span id="userAvatar" class="user-avatar">--</span>
                     <span id="userInfo" class="user-info"></span>
-                    <button id="themeToggleMobile" class="btn-icon" title="Alternar tema">🌙</button>
+                    <button id="themeToggleMobile" class="btn-icon" title="Alternar tema" aria-label="Alternar tema"><svg aria-hidden="true" class="flux-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg></button>
                 </div>
             </header>
 
@@ -139,7 +141,7 @@
             <!-- Notificação de Reset de Cartão -->
             <div id="creditCardResetNotification" class="credit-card-notification" style="display: none;">
                 <div class="notification-content">
-                    <span class="notification-icon">💳</span>
+                    <span class="notification-icon"><svg aria-hidden="true" class="flux-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3z M3 10h18 M6 15h3"/></svg></span>
                     <span class="notification-text"></span>
                     <button class="notification-close" onclick="closeCreditCardNotification()">&times;</button>
                 </div>
@@ -152,8 +154,8 @@
                     <!-- Seletor de Conta para Overview -->
                     <div class="overview-account-selector">
                         <div class="selector-header">
-                            <h3>🏦 Análise por Conta</h3>
-                            <select id="overviewSelectedAccount" class="input">
+                            <h3><label for="overviewSelectedAccount">Análise por conta</label></h3>
+                            <select aria-label="Análise por conta" id="overviewSelectedAccount" class="input">
                                 <option value="">Visão Geral (Todas as contas)</option>
                             </select>
                         </div>
@@ -167,28 +169,28 @@
                         </div>
                         <div class="overview-stats-grid">
                             <div class="overview-stat-item">
-                                <div class="stat-icon">💰</div>
+                                <span class="metric-symbol" aria-hidden="true"><svg aria-hidden="true" class="flux-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3z M3 10h18 M6 15h3"/></svg></span>
                                 <div class="stat-info">
                                     <span class="stat-label">Saldo da Conta</span>
                                     <span class="stat-value" id="overviewAccountBalance">R$ 0,00</span>
                                 </div>
                             </div>
                             <div class="overview-stat-item">
-                                <div class="stat-icon">📈</div>
+                                <span class="metric-symbol" aria-hidden="true"><svg aria-hidden="true" class="flux-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 7v11h11"/></svg></span>
                                 <div class="stat-info">
                                     <span class="stat-label">Receitas Mês</span>
                                     <span class="stat-value" id="overviewAccountIncomes">R$ 0,00</span>
                                 </div>
                             </div>
                             <div class="overview-stat-item">
-                                <div class="stat-icon">📉</div>
+                                <span class="metric-symbol" aria-hidden="true"><svg aria-hidden="true" class="flux-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></span>
                                 <div class="stat-info">
                                     <span class="stat-label">Despesas Mês</span>
                                     <span class="stat-value" id="overviewAccountExpenses">R$ 0,00</span>
                                 </div>
                             </div>
                             <div class="overview-stat-item">
-                                <div class="stat-icon">🎯</div>
+                                <span class="metric-symbol" aria-hidden="true"><svg aria-hidden="true" class="flux-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0"/></svg></span>
                                 <div class="stat-info">
                                     <span class="stat-label">Balanço Mês</span>
                                     <span class="stat-value" id="overviewMonthBalance">R$ 0,00</span>
@@ -204,14 +206,14 @@
                         <div class="stat-card">
                             <div class="stat-card-top">
                                 <span class="stat-label">Saldo Total</span>
-                                <div class="stat-icon">💰</div>
+                                <span class="metric-symbol" aria-hidden="true"><svg aria-hidden="true" class="flux-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3z M3 10h18 M6 15h3"/></svg></span>
                             </div>
-                            <p id="totalBalance" class="stat-value">R$ 0,00</p>
+                            <p id="totalBalance" class="stat-value">R$ 0,00</p><div class="balance-foot">Sem limite de crédito<svg id="balanceTrend" viewBox="0 0 100 30" aria-label="Evolução do resultado mensal"></svg></div>
                         </div>
                         <div class="stat-card">
                             <div class="stat-card-top">
                                 <span class="stat-label">Receitas do Mês</span>
-                                <div class="stat-icon">📈</div>
+                                <span class="metric-symbol" aria-hidden="true"><svg aria-hidden="true" class="flux-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 7v11h11"/></svg></span>
                             </div>
                             <p id="monthIncome" class="stat-value">R$ 0,00</p>
                             <span id="monthIncomeDelta" class="stat-delta"></span>
@@ -219,7 +221,7 @@
                         <div class="stat-card">
                             <div class="stat-card-top">
                                 <span class="stat-label">Despesas do Mês</span>
-                                <div class="stat-icon">📉</div>
+                                <span class="metric-symbol" aria-hidden="true"><svg aria-hidden="true" class="flux-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></span>
                             </div>
                             <p id="monthExpense" class="stat-value">R$ 0,00</p>
                             <span id="monthExpenseDelta" class="stat-delta"></span>
@@ -227,7 +229,7 @@
                         <div class="stat-card">
                             <div class="stat-card-top">
                                 <span class="stat-label">Economia do Mês</span>
-                                <div class="stat-icon">🎯</div>
+                                <span class="metric-symbol" aria-hidden="true"><svg aria-hidden="true" class="flux-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0"/></svg></span>
                             </div>
                             <p id="monthSavings" class="stat-value">R$ 0,00</p>
                             <span id="monthSavingsDelta" class="stat-delta"></span>
@@ -268,6 +270,7 @@
                                 </div>
                             </div>
                             <canvas id="categoryPieChart"></canvas>
+                            <p id="categoryEmpty" hidden>Sem despesas neste mês</p>
                             <div id="categoryListView" class="category-list-view" style="display:none"></div>
                         </div>
                     </section>
@@ -413,41 +416,34 @@
                 <!-- Accounts Page -->
                 <div id="accounts-page" class="page">
                     <div class="page-header">
-                        <h3>Minhas Contas</h3>
+                        <h3>Minhas contas</h3>
                         <div class="header-actions">
                             <button onclick="openTransferHistoryModal()" class="btn-secondary" title="Ver histórico de transferências">
-                                📋 Histórico de Transferências
+                                <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v6h6 M3 10a9 9 0 1 1 2 8 M12 7v5l3 2"/></svg> Histórico de transferências
                             </button>
-                            <button onclick="openTransferModal()" class="btn-success" title="Transferir entre contas">
-                                💸 Nova Transferência
+                            <button onclick="openTransferModal()" class="btn-secondary" title="Transferir entre contas"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18l-4-4 M21 17H3l4 4"/></svg> Nova transferência
                             </button>
                             <button onclick="recalculateAllBalances()" class="btn-secondary" title="Recalcular saldos automáticos">
-                                🔄 Recalcular Saldos
+                                <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v6h6 M21 20v-6h-6 M3 10a9 9 0 0 1 16-4 M21 14a9 9 0 0 1-16 4"/></svg> Recalcular saldos
                             </button>
-                            <button id="addAccountBtn" class="btn-primary">+ Nova Conta</button>
+                            <button id="addAccountBtn" class="btn-primary">+ Nova conta</button>
                         </div>
                     </div>
-                    <div class="info-banner">
-                        <strong>💡 Saldos Automáticos:</strong> Os saldos das contas são calculados automaticamente quando você adiciona receitas e despesas.
-                        Receitas aumentam o saldo e despesas diminuem. Use o botão "Recalcular Saldos" se necessário.
-                    </div>
-                    <div class="info-banner credit-card-info">
-                        <strong>💳 Cartões de Crédito:</strong> Os cartões de crédito têm seu limite restaurado automaticamente no dia de fechamento da fatura definido.
-                        Você também pode resetar manualmente usando o botão "Resetar Limite".
-                    </div>
+                    <details class="account-help">
+                        <summary>Como funcionam os saldos e limites?</summary>
+                        <p>Receitas aumentam o saldo e despesas o reduzem automaticamente. Se houver divergências, use “Recalcular saldos”.</p>
+                        <p>O limite do cartão é restaurado no fechamento da fatura. Para antecipar a restauração, use “Resetar limite”.</p>
+                    </details>
                     <div id="accountsList" class="accounts-grid"></div>
                 </div>
 
                 <!-- Categories Page -->
                 <div id="categories-page" class="page">
                     <div class="page-header">
-                        <h3>Gerenciar Categorias</h3>
-                        <button id="addCategoryBtn" class="btn-primary">+ Nova Categoria</button>
+                        <h3>Minhas categorias</h3>
+                        <button id="addCategoryBtn" class="btn-primary">+ Nova categoria</button>
                     </div>
-                    <div class="info-banner">
-                        <strong>💡 Categorias:</strong> Gerencie as categorias para organizar suas despesas e orçamentos.
-                        Você pode criar, editar e remover categorias conforme sua necessidade.
-                    </div>
+
                     <div id="categoriesList" class="categories-grid"></div>
                 </div>
 
@@ -480,8 +476,6 @@
                             </select>
                         </div>
                     </div>
-                    <!-- Preview / grid principal -->
-                    <div id="goalsPreviewContainer" class="goals-preview-grid" style="margin-bottom:1rem;display:none;"></div>
                     <div id="goalsContainer" class="goals-grid"></div>
                 </div>
 
@@ -693,6 +687,10 @@
                     <label for="categoryDescription">Descrição (opcional):</label>
                     <input type="text" id="categoryDescription" class="input" placeholder="Ex: Gastos com comida e bebidas">
                 </div>
+                <fieldset class="icon-picker">
+                    <legend>Ícone <span id="iconChoice" aria-live="polite"></span></legend>
+                    <div id="categoryIcons"></div>
+                </fieldset>
                 <div class="form-actions">
                     <button type="submit" class="btn-primary">Salvar</button>
                     <button type="button" class="btn-secondary" onclick="closeCategoryModal()">Cancelar</button>
@@ -726,7 +724,10 @@
                 </div>
                 <div class="form-group">
                     <label for="goalTargetAmount">Valor Alvo (R$):</label>
-                    <input type="number" id="goalTargetAmount" step="0.01" min="0" required class="input" placeholder="0,00">
+                    <input type="number" id="goalTargetAmount" step="0.01" min="0.01" required class="input" placeholder="0,00">
+                </div>
+                <div class="form-group">
+                    <label class="goal-mode"><input type="checkbox" id="goalAutomatic" checked> Calcular pelo movimento do mês atual</label>
                 </div>
                 <div class="form-group">
                     <label for="goalCurrentAmount">Valor Atual (R$):</label>
@@ -754,7 +755,7 @@
     <div id="transferModal" class="modal">
         <div class="modal-content">
             <span class="close" onclick="closeTransferModal()">&times;</span>
-            <h2>💸 Transferência entre Contas</h2>
+            <h2>Transferência entre Contas</h2>
             <form id="transferForm">
                 <div class="form-group">
                     <label for="transferFrom">Conta de Origem:</label>
@@ -793,7 +794,7 @@
     <div id="transferHistoryModal" class="modal">
         <div class="modal-content" style="max-width: 700px;">
             <span class="close" onclick="closeTransferHistoryModal()">&times;</span>
-            <h2>📋 Histórico de Transferências</h2>
+            <h2>Histórico de Transferências</h2>
             <div id="transferHistoryList" class="transfer-history-list"></div>
         </div>
     </div>

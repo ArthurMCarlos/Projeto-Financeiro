@@ -208,9 +208,6 @@ h1, h2, h3, h4, h5, h6,
 
 /* ---- Desktop: recolher para ícones ---- */
 @media (min-width: 1024px) {
-    #app.sidebar-collapsed .sidebar { width: var(--sidebar-width-collapsed); }
-    #app.sidebar-collapsed .main-content { margin-left: var(--sidebar-width-collapsed); }
-    #app.sidebar-collapsed .sidebar-header { justify-content: center; padding: 1.1rem 0; }
     #app.sidebar-collapsed .brand-text,
     #app.sidebar-collapsed .nav-group-label,
     #app.sidebar-collapsed .nav-text,
@@ -218,8 +215,6 @@ h1, h2, h3, h4, h5, h6,
     #app.sidebar-collapsed .sidebar-brand { justify-content: center; flex: none; }
     #app.sidebar-collapsed .sidebar-collapse-btn { display: none; }
     #app.sidebar-collapsed .sidebar-expand-btn { display: inline-flex; }
-    #app.sidebar-collapsed .nav-item { justify-content: center; padding: .7rem 0; gap: 0; }
-    #app.sidebar-collapsed .sidebar-footer { flex-direction: column; padding: .9rem 0; }
     #app.sidebar-collapsed .sidebar-footer #logoutBtn { width: 40px; height: 40px; padding: 0; flex: none; }
 }
 

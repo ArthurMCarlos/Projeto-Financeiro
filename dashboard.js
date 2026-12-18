@@ -96,7 +96,7 @@ class KeepAliveManager {
                 console.log('💓 KeepAlive: Servidor ativo (token expirado)');
                 this.retryCount = 0;
             } else {
-                console.warn('⚠️ KeepAlive: Resposta inesperada do servidor');
+                console.warn('KeepAlive: Resposta inesperada do servidor');
                 this.handleError();
             }
         } catch (error) {
@@ -138,6 +138,10 @@ async function initializeApp() {
         return;
     }
 
+    document.getElementById('today').textContent = new Date().toLocaleDateString('pt-BR', {
+        weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+    });
+
     // Set user info
     const user = JSON.parse(localStorage.getItem('user') || '{}');
     currentUser = user;
@@ -163,21 +167,23 @@ async function initializeApp() {
 
     // Initialize charts
     initializeCharts();
+    updateOverviewCharts();
+    updateChartsTheme();
 }
 
 function toggleTheme() {
     const body       = document.body;
     const current    = body.getAttribute('data-theme') || 'light';
     const next       = current === 'dark' ? 'light' : 'dark';
-    const icon       = next === 'dark' ? '☀️' : '🌙';
+    const icon       = next === 'dark' ? fluxIcon('sun') : fluxIcon('moon');
 
     body.setAttribute('data-theme', next);
     localStorage.setItem('theme', next);
 
     const btn1 = document.getElementById('themeToggle');
     const btn2 = document.getElementById('themeToggleMobile');
-    if (btn1) btn1.textContent = icon;
-    if (btn2) btn2.textContent = icon;
+    if (btn1) btn1.innerHTML = icon;
+    if (btn2) btn2.innerHTML = icon;
 
     updateChartsTheme();
 }
@@ -185,12 +191,12 @@ function toggleTheme() {
 function initializeTheme() {
     const savedTheme = localStorage.getItem('theme') || 'light';
     document.body.setAttribute('data-theme', savedTheme);
-    const icon = savedTheme === 'dark' ? '☀️' : '🌙';
+    const icon = savedTheme === 'dark' ? fluxIcon('sun') : fluxIcon('moon');
 
     const btn1 = document.getElementById('themeToggle');
     const btn2 = document.getElementById('themeToggleMobile');
-    if (btn1) { btn1.textContent = icon; btn1.addEventListener('click', toggleTheme); }
-    if (btn2) { btn2.textContent = icon; btn2.addEventListener('click', toggleTheme); }
+    if (btn1) { btn1.innerHTML = icon; btn1.addEventListener('click', toggleTheme); }
+    if (btn2) { btn2.innerHTML = icon; btn2.addEventListener('click', toggleTheme); }
 }
 
 
@@ -293,26 +299,27 @@ async function resetCreditCard(accountId) {
     }
 }
 
+function daysToClosing(day, now = new Date()) {
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const today = now.getDate();
+    const last = new Date(year, month + 1, 0).getDate();
+    const closing = Math.min(day, last);
+    if (closing >= today) return closing - today;
+    return last - today + Math.min(day, new Date(year, month + 2, 0).getDate());
+}
+
 // Exibe alertas de cartões próximos do fechamento
 function displayCreditCardAlerts() {
     const alertsContainer = document.getElementById('creditCardAlerts');
     if (!alertsContainer) return;
 
-    const today = new Date().getDate();
     const creditCards = accounts.filter(a => a.type === 'cartao');
     const alerts = [];
 
     creditCards.forEach(card => {
         const closingDay = card.closing_day || 1;
-        let daysUntilClosing;
-
-        if (closingDay >= today) {
-            daysUntilClosing = closingDay - today;
-        } else {
-            // Próximo mês
-            const daysInMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
-            daysUntilClosing = (daysInMonth - today) + closingDay;
-        }
+        const daysUntilClosing = daysToClosing(closingDay);
 
         const usedLimit = (card.credit_limit || 0) - (card.balance || 0);
         const usagePercentage = card.credit_limit > 0 ? (usedLimit / card.credit_limit) * 100 : 0;
@@ -321,7 +328,7 @@ function displayCreditCardAlerts() {
         if (daysUntilClosing <= 3 && daysUntilClosing >= 0) {
             alerts.push({
                 type: 'warning',
-                icon: '📅',
+                icon: fluxIcon('calendar'),
                 message: `Cartão "${card.name}" fecha em ${daysUntilClosing} dia(s)! Fatura: R$ ${formatCurrency(usedLimit)}`
             });
         }
@@ -330,7 +337,7 @@ function displayCreditCardAlerts() {
         if (usagePercentage >= 80) {
             alerts.push({
                 type: usagePercentage >= 95 ? 'danger' : 'warning',
-                icon: '💳',
+                icon: fluxIcon('card'),
                 message: `Cartão "${card.name}" está com ${usagePercentage.toFixed(1)}% do limite utilizado!`
             });
         }
@@ -341,7 +348,7 @@ function displayCreditCardAlerts() {
         alertsContainer.innerHTML = alerts.map(alert => `
             <div class="credit-card-alert ${alert.type}">
                 <span class="alert-icon">${alert.icon}</span>
-                <span class="alert-message">${alert.message}</span>
+                <span class="alert-message">${escapeHtml(alert.message)}</span>
             </div>
         `).join('');
     } else {
@@ -510,6 +517,7 @@ function navigateToPage(page) {
 
     // Load page-specific data
     if (page === 'categories') displayCategories();
+    if (page === 'goals') loadGoals();
 
     // Scroll page content to top on navigation
     const pageContent = document.querySelector('.page-content');
@@ -614,7 +622,7 @@ function renderCategoryListView() {
                 <span class="cat-dot" style="background:${color}"></span>
                 <div class="cat-list-info">
                     <div class="cat-list-top">
-                        <span>${label}</span>
+                        <span>${escapeHtml(label)}</span>
                         <span>${formatCurrency(value)} · ${pct}%</span>
                     </div>
                     <div class="cat-bar-track">
@@ -662,6 +670,7 @@ function initializeTrendViewToggle() {
         }
         try {
             createMonthlyTrendChart();
+            updateChartsTheme();
             updateMonthlyTrendChart();
         } catch (e) {
             console.error('Erro ao trocar o tipo do gráfico Evolução Mensal:', e);
@@ -794,14 +803,13 @@ async function updateAllDisplays() {
     displayIncomes();
     displayBudgets();
     displayAccounts();
-    displayGoals();
+    filterGoals();
 
     // Atualizar todos os seletores e resumos
     updateCategorySelects();
     updateAccountSelects();
     updateIncomeAccountSelects();
     updateOverviewAccountSelect();
-    updateAccountBalances();
     updateAccountSummary();
     updateOverviewAccountSummary();
     updateOverview();
@@ -916,65 +924,6 @@ async function loadAccounts() {
     }
 }
 
-// Função para calcular e atualizar saldos automáticos das contas
-function updateAccountBalances() {
-    accounts.forEach(account => {
-        if (account._id) {
-            // Para cartões de crédito, o saldo é gerenciado pelo backend - NÃO recalcular!
-            if (account.type === 'cartao') {
-                console.log(`ℹ️ Pulando recalculo para cartão de crédito: ${escapeHtml(account.name)}`);
-                const balanceElement = document.querySelector(`[data-account-id="${account._id}"] .account-balance`);
-                if (balanceElement) {
-                    balanceElement.textContent = `R$ ${formatCurrency(account.balance || 0)}`;
-                }
-                return;
-            }
-
-            // Busca receitas vinculadas a esta conta
-            const accountIncomes = incomes.filter(income => income.account_id === account._id);
-            const totalIncomes = accountIncomes.reduce((sum, income) => sum + (parseFloat(income.amount) || 0), 0);
-
-            // Busca transações vinculadas a esta conta
-            const accountTransactions = transactions.filter(transaction => transaction.account_id === account._id);
-            const totalTransactionIncomes = accountTransactions.reduce((sum, t) => sum + (parseFloat(t.income) || 0), 0);
-            const totalTransactionExpenses = accountTransactions.reduce((sum, t) => sum + (parseFloat(t.expense) || 0), 0);
-
-            // Inclui transferências no cálculo do saldo
-            // Entradas: transferências recebidas (to_account_id === account._id)
-            const transfersIn = transfers.filter(t => t.to_account_id === account._id);
-            const totalTransfersIn = transfersIn.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
-
-            // Saídas: transferências enviadas (from_account_id === account._id)
-            const transfersOut = transfers.filter(t => t.from_account_id === account._id);
-            const totalTransfersOut = transfersOut.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
-
-            // Calcula o saldo total incluindo transferências
-            const calculatedBalance = totalIncomes + totalTransactionIncomes - totalTransactionExpenses + totalTransfersIn - totalTransfersOut;
-
-            // ATUALIZA o objeto account para que o saldo total seja calculado corretamente
-            account.balance = calculatedBalance;
-
-            // Atualiza visualmente o saldo na interface
-            const balanceElement = document.querySelector(`[data-account-id="${account._id}"] .account-balance`);
-            if (balanceElement) {
-                balanceElement.textContent = `R$ ${formatCurrency(calculatedBalance)}`;
-
-                balanceElement.classList.remove('positive', 'negative', 'zero');
-                if (calculatedBalance > 0) {
-                    balanceElement.classList.add('positive');
-                } else if (calculatedBalance < 0) {
-                    balanceElement.classList.add('negative');
-                } else {
-                    balanceElement.classList.add('zero');
-                }
-            }
-        }
-    });
-
-    // Atualizar o saldo total na overview após recalcular todos os saldos
-    updateTotalBalanceInOverview();
-}
-
 // Função para recalcular todos os saldos das contas no backend
 async function recalculateAllBalances() {
     try {
@@ -984,7 +933,7 @@ async function recalculateAllBalances() {
         // 2. Buscar dados atualizados do servidor
         await Promise.all([loadAccounts(), loadTransfers(), loadTransactions(), loadIncomes()]);
 
-        console.log('Saldos das contas recalculados com sucesso!');
+        updateOverview();
         showNotification('Saldos das contas atualizados!', 'success');
     } catch (error) {
         console.error('Erro ao recalcular saldos:', error);
@@ -992,20 +941,10 @@ async function recalculateAllBalances() {
     }
 }
 
-// Função para atualizar o saldo total na overview
-function updateTotalBalanceInOverview() {
-    const totalBalance = accounts.reduce((sum, a) => sum + (a.balance || 0), 0);
-    const totalBalanceElement = document.getElementById('totalBalance');
-    if (totalBalanceElement) {
-        totalBalanceElement.textContent = `R$ ${formatCurrency(totalBalance)}`;
-
-        // Adiciona cor baseada no saldo
-        totalBalanceElement.style.color = totalBalance >= 0 ? 'var(--success)' : 'var(--danger)';
-    }
+function cashBalance(accounts) {
+    return accounts.reduce((total, account) =>
+        account.type === 'cartao' ? total : total + Number(account.balance || 0), 0);
 }
-
-
-
 
 // Update Selects
 function updateCategorySelects() {
@@ -1054,7 +993,7 @@ function updateAccountSelects() {
 
 // Overview Functions
 function updateOverview() {
-    const currentMonth = new Date().toISOString().slice(0, 7);
+    const currentMonth = todayLocalISODate().slice(0, 7);
 
     // Calculate totals
     const monthIncomes = incomes.filter(i => i.month === currentMonth);
@@ -1062,7 +1001,7 @@ function updateOverview() {
 
     const totalIncome = monthIncomes.reduce((sum, i) => sum + (i.amount || 0), 0);
     const totalExpense = monthExpenses.reduce((sum, t) => sum + (t.expense || 0), 0);
-    const totalBalance = accounts.reduce((sum, a) => sum + (a.balance || 0), 0);
+    const totalBalance = cashBalance(accounts);
     const monthSavings = totalIncome - totalExpense;
 
     // Update UI
@@ -1124,29 +1063,36 @@ function renderStatDelta(elementId, current, previous, higherIsBetter) {
 
 // Ícones por categoria/fonte, para dar identidade visual às transações (igual à demonstração)
 const CATEGORY_ICON_MAP = {
-    'mercado': '🛒', 'supermercado': '🛒', 'compras': '🛍️',
-    'alimentação': '🍔', 'alimentacao': '🍔', 'restaurante': '🍔', 'padaria': '🥐',
-    'transporte': '🚗', 'combustível': '⛽', 'combustivel': '⛽', 'uber': '🚕', '99': '🚕',
-    'contas': '📄', 'água': '💧', 'agua': '💧', 'energia': '💡', 'luz': '💡', 'internet': '📶', 'telefone': '📱',
-    'moradia': '🏠', 'aluguel': '🏠', 'condomínio': '🏠', 'condominio': '🏠',
-    'saúde': '💊', 'saude': '💊', 'farmácia': '💊', 'farmacia': '💊',
-    'educação': '🎓', 'educacao': '🎓', 'curso': '🎓',
-    'lazer': '🎮', 'viagem': '✈️', 'assinatura': '📺', 'streaming': '📺',
-    'investimento': '📈', 'presente': '🎁', 'pet': '🐾', 'roupa': '👕', 'vestuário': '👕',
-    'beleza': '💄', 'seguro': '🛡️', 'imposto': '🧾'
+    'mercado': fluxIcon('cart'), 'supermercado': fluxIcon('cart'), 'compras': fluxIcon('cart'),
+    'alimentação': fluxIcon('food'), 'alimentacao': fluxIcon('food'), 'restaurante': fluxIcon('food'), 'padaria': fluxIcon('food'),
+    'transporte': fluxIcon('car'), 'combustível': fluxIcon('car'), 'combustivel': fluxIcon('car'), 'uber': fluxIcon('car'), '99': fluxIcon('car'),
+    'contas': fluxIcon('bill'), 'água': fluxIcon('bill'), 'agua': fluxIcon('bill'), 'energia': fluxIcon('bill'), 'luz': fluxIcon('bill'), 'internet': fluxIcon('bill'), 'telefone': fluxIcon('bill'),
+    'moradia': fluxIcon('home'), 'aluguel': fluxIcon('home'), 'condomínio': fluxIcon('home'), 'condominio': fluxIcon('home'),
+    'saúde': fluxIcon('health'), 'saude': fluxIcon('health'), 'farmácia': fluxIcon('health'), 'farmacia': fluxIcon('health'),
+    'educação': fluxIcon('book'), 'educacao': fluxIcon('book'), 'curso': fluxIcon('book'),
+    'lazer': fluxIcon('play'), 'viagem': fluxIcon('play'), 'assinatura': fluxIcon('play'), 'streaming': fluxIcon('play'),
+    'investimento': fluxIcon('trend'), 'presente': fluxIcon('tag'), 'pet': fluxIcon('tag'), 'roupa': fluxIcon('shirt'), 'vestuário': fluxIcon('shirt'), 'outros': fluxIcon('grid'),
+    'beleza': fluxIcon('tag'), 'seguro': fluxIcon('tag'), 'imposto': fluxIcon('bill')
 };
 
-function getTransactionIcon(text, isIncome) {
+function getCategoryIcon(text, fallback = fluxIcon('tag')) {
     const key = (text || '').toLowerCase();
     for (const term in CATEGORY_ICON_MAP) {
         if (key.includes(term)) return CATEGORY_ICON_MAP[term];
     }
+    return fallback;
+}
+
+function getTransactionIcon(text, isIncome) {
+    const key = (text || '').toLowerCase();
+    const matched = getCategoryIcon(key, null);
+    if (matched) return matched;
     if (isIncome) {
-        if (key.includes('salário') || key.includes('salario')) return '💼';
-        if (key.includes('freela')) return '💻';
-        return '💵';
+        if (key.includes('salário') || key.includes('salario')) return fluxIcon('work');
+        if (key.includes('freela')) return fluxIcon('work');
+        return fluxIcon('income');
     }
-    return '💸';
+    return fluxIcon('expense');
 }
 
 function displayRecentTransactions() {
@@ -1168,21 +1114,24 @@ function displayRecentTransactions() {
         const sign = isIncome ? '+' : '-';
 
         let subtitle = item.date ? formatDate(item.date) : formatMonth(item.month);
-        let categoryName = '';
+        let categoryIcon;
         if (!isIncome && item.category_id) {
             const category = categories.find(c => c._id === item.category_id);
-            if (category) { categoryName = category.name; subtitle = `${category.name} · ${subtitle}`; }
+            if (category) {
+                categoryIcon = categorySymbol(category);
+                subtitle = `${category.name} · ${subtitle}`;
+            }
         }
 
-        const icon = getTransactionIcon(`${categoryName} ${description}`, isIncome);
+        const icon = categoryIcon || getTransactionIcon(description, isIncome);
 
         return `
             <div class="transaction-item">
                 <div class="transaction-info">
                     <div class="transaction-icon ${amountClass}">${icon}</div>
                     <div class="transaction-details">
-                        <h4>${description}</h4>
-                        <p>${subtitle}</p>
+                        <h4>${escapeHtml(description)}</h4>
+                        <p>${escapeHtml(subtitle)}</p>
                     </div>
                 </div>
                 <div class="transaction-amount ${amountClass}">
@@ -1632,7 +1581,7 @@ async function saveExpense(event) {
 
     if (budgetValidation.exceedsBudget) {
         const confirmExceed = confirm(
-            `⚠️ ATENÇÃO: Esta despesa irá exceder o orçamento!\n\n` +
+            `ATENÇÃO: Esta despesa irá exceder o orçamento!\n\n` +
             `Categoria: ${budgetValidation.categoryName}\n` +
             `Orçamento atual: R$ ${formatCurrency(budgetValidation.budgetAmount)}\n` +
             `Já gasto: R$ ${formatCurrency(budgetValidation.spent)}\n` +
@@ -1648,7 +1597,7 @@ async function saveExpense(event) {
         }
 
         // Mostrar notificação de alerta
-        showToast(`⚠️ Orçamento da categoria "${budgetValidation.categoryName}" será excedido!`, 'warning');
+        showToast(`Orçamento da categoria "${budgetValidation.categoryName}" será excedido!`, 'warning');
     }
 
     // Mostrar loading
@@ -1783,16 +1732,16 @@ function showToast(message, type = 'info', duration = 4000) {
     toast.className = `toast toast-${type}`;
 
     const icons = {
-        success: '✅',
-        error: '❌',
-        warning: '⚠️',
-        info: 'ℹ️'
+        success: fluxIcon('check'),
+        error: fluxIcon('error'),
+        warning: fluxIcon('warn'),
+        info: fluxIcon('info')
     };
 
     toast.innerHTML = `
         <div class="toast-content">
             <span class="toast-icon">${icons[type] || icons.info}</span>
-            <span class="toast-message">${message}</span>
+            <span class="toast-message">${escapeHtml(message)}</span>
             <button class="toast-close" onclick="this.parentElement.parentElement.remove()">×</button>
         </div>
     `;
@@ -2035,15 +1984,7 @@ function displayAccounts() {
             const usagePercentage = creditLimit > 0 ? (usedLimit / creditLimit) * 100 : 0;
             const closingDay = account.closing_day || 1;
 
-            // Calcular dias até o fechamento
-            const today = new Date().getDate();
-            let daysUntilClosing;
-            if (closingDay >= today) {
-                daysUntilClosing = closingDay - today;
-            } else {
-                const daysInMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
-                daysUntilClosing = (daysInMonth - today) + closingDay;
-            }
+            const daysUntilClosing = daysToClosing(closingDay);
 
             // Determinar classe de progresso
             let progressClass = '';
@@ -2066,7 +2007,7 @@ function displayAccounts() {
                         </div>
                     </div>
                     <div class="closing-day-info">
-                        <span class="label">📅 Fechamento:</span>
+                        <span class="label">Fechamento</span>
                         <span class="value">Dia ${closingDay} (${daysUntilClosing === 0 ? 'Hoje!' : `em ${daysUntilClosing} dias`})</span>
                     </div>
                 </div>
@@ -2074,7 +2015,7 @@ function displayAccounts() {
 
             creditCardActions = `
                 <button onclick="resetCreditCard('${account._id}')" class="btn-success" title="Restaurar limite do cartão">
-                    🔄 Resetar Limite
+                    Resetar limite
                 </button>
             `;
         }
@@ -2082,22 +2023,17 @@ function displayAccounts() {
         return `
             <div class="account-card ${isCreditCard ? 'credit-card-account' : ''}" data-account-id="${account._id}">
                 <div class="account-header">
-                    <span class="account-type">${typeLabels[account.type] || account.type}</span>
-                    ${isCreditCard ? '<span class="credit-card-badge">💳</span>' : ''}
+                    <h4>${escapeHtml(account.name)}</h4>
+                    <span class="account-type">${escapeHtml(typeLabels[account.type] || account.type)}</span>
                 </div>
-                <div class="account-balance ${isCreditCard ? 'credit-card-balance' : ''}">
+                <div class="account-balance ${account.balance < 0 ? 'negative' : ''} ${isCreditCard ? 'credit-card-balance' : ''}">
                     ${isCreditCard ? 'Disponível: ' : ''}R$ ${formatCurrency(account.balance || 0)}
                 </div>
-                <div class="account-name">${escapeHtml(account.name)}</div>
                 ${creditCardInfo}
                 <div class="account-actions">
-                    <button onclick="editAccount('${account._id}')" class="btn-secondary" style="padding: 0.5rem 1rem; font-size: 0.875rem;">
-                        Editar
-                    </button>
+                    <button class="card-tool edit" aria-label="Editar conta ${escapeHtml(account.name)}" title="Editar conta" onclick="editAccount('${account._id}')"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l4 4 M4 20l5-1L21 7l-4-4L5 15z"/></svg>Editar</button>
                     ${creditCardActions}
-                    <button onclick="deleteAccount('${account._id}')" class="btn-danger">
-                        Excluir
-                    </button>
+                    <button class="card-tool delete" aria-label="Excluir conta ${escapeHtml(account.name)}" title="Excluir conta" onclick="deleteAccount('${account._id}')"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7"/></svg>Excluir</button>
                 </div>
             </div>
         `;
@@ -2110,7 +2046,7 @@ function openAccountModal(account = null) {
 
     form.reset();
 
-    // Inicializar campos de cartão de crédito
+    document.getElementById('accountId').value = account?._id || '';
     initializeClosingDaySelect();
 
     if (account) {
@@ -2170,9 +2106,13 @@ async function saveAccount(event) {
 
         accountData.credit_limit = creditLimit;
         accountData.closing_day = closingDay;
-        accountData.balance = creditLimit; // Saldo inicial = limite
+        // O servidor preserva o valor já utilizado ao editar o limite.
     } else {
-        accountData.balance = Math.round((parseFloat(document.getElementById('accountBalance').value) || 0) * 100) / 100;
+        const balance = Math.round((parseFloat(document.getElementById('accountBalance').value) || 0) * 100) / 100;
+        const original = accounts.find(a => a._id === accountId);
+        if (!original || original.type === 'cartao' || Math.round(original.balance * 100) !== Math.round(balance * 100)) {
+            accountData.balance = balance;
+        }
     }
 
     try {
@@ -2221,7 +2161,7 @@ async function deleteAccount(accountId) {
         showNotification('Conta excluída com sucesso!', 'success');
     } catch (error) {
         console.error('Erro ao excluir conta:', error);
-        showNotification('Erro ao excluir conta', 'error');
+        showNotification(error.message || 'Erro ao excluir conta', 'error');
     }
 }
 
@@ -2254,26 +2194,55 @@ function displayCategories() {
         return `
             <div class="category-card">
                 <div class="category-header">
-                    <h4>${escapeHtml(category.name)}</h4>
+                    <span class="category-symbol">${categorySymbol(category)}</span><h4>${escapeHtml(category.name)}</h4>
                     <div class="category-actions">
-                        <button onclick="editCategory('${escapeHtml(category._id)}')" class="btn-secondary" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">
-                            Editar
-                        </button>
-                        <button onclick="deleteCategory('${escapeHtml(category._id)}')" class="btn-danger" ${totalUsage > 0 ? 'disabled title="Categoria em uso"' : ''}>
-                            Excluir
-                        </button>
+                        <button class="card-tool edit" aria-label="Editar categoria ${escapeHtml(category.name)}" title="Editar categoria" onclick="editCategory('${escapeHtml(category._id)}')"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l4 4 M4 20l5-1L21 7l-4-4L5 15z"/></svg></button>
+                        <button class="card-tool delete" aria-label="Excluir categoria ${escapeHtml(category.name)}" ${totalUsage > 0 ? 'disabled title="Categoria em uso"' : 'title="Excluir categoria"'} onclick="deleteCategory('${escapeHtml(category._id)}')"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7"/></svg></button>
                     </div>
                 </div>
-                ${category.description ? `<div class="category-description">${category.description}</div>` : ''}
+                ${category.description ? `<div class="category-description">${escapeHtml(category.description)}</div>` : ''}
                 <div class="category-usage">
-                    <small>
-                        📊 Usada em ${transactionsCount} transação${transactionsCount !== 1 ? 'ões' : ''}
-                        e ${budgetsCount} orçamento${budgetsCount !== 1 ? 's' : ''}
-                    </small>
+                    <span>${transactionsCount} ${transactionsCount === 1 ? 'transação' : 'transações'}</span>
+                    <span>${budgetsCount} ${budgetsCount === 1 ? 'orçamento' : 'orçamentos'}</span>
                 </div>
             </div>
         `;
     }).join('');
+}
+
+const categoryIconLabels = {
+    auto: 'Automático', food: 'Alimentação', cart: 'Compras', car: 'Transporte',
+    home: 'Casa', health: 'Saúde', book: 'Educação', play: 'Lazer',
+    shirt: 'Roupas', grid: 'Outros', work: 'Trabalho', trend: 'Investimentos',
+    card: 'Cartão', bill: 'Contas', calendar: 'Calendário', goal: 'Meta', tag: 'Etiqueta'
+};
+
+function categoryChoice(category) {
+    // Compatibilidade com servidores antigos que ainda não retornam o campo icon.
+    const key = category?.icon ?? (category?._id && localStorage.getItem('fluxy.icon.' + category._id));
+    return Object.hasOwn(categoryIconLabels, key) ? key : 'auto';
+}
+
+function categorySymbol(category) {
+    const key = categoryChoice(category);
+    return key === 'auto' ? getCategoryIcon(category.name) : fluxIcon(key);
+}
+
+function setupCategoryIcons(category) {
+    const picker = document.getElementById('categoryIcons');
+    const name = document.getElementById('categoryName');
+    const selected = categoryChoice(category);
+    picker.innerHTML = Object.entries(categoryIconLabels).map(([key, label]) => `
+        <label title="${label}">
+            <input type="radio" name="categoryIcon" value="${key}" aria-label="${label}" ${selected === key ? 'checked' : ''}>
+            <span>${key === 'auto' ? '<i id="automaticIcon"></i>Automático' : fluxIcon(key)}</span>
+        </label>`).join('');
+    const refresh = () => {
+        document.getElementById('automaticIcon').innerHTML = getCategoryIcon(name.value);
+        document.getElementById('iconChoice').textContent = categoryIconLabels[picker.querySelector(':checked').value];
+    };
+    picker.onchange = name.oninput = refresh;
+    refresh();
 }
 
 function openCategoryModal(category = null) {
@@ -2281,6 +2250,7 @@ function openCategoryModal(category = null) {
     const form = document.getElementById('categoryForm');
 
     form.reset();
+    document.getElementById('categoryId').value = category?._id || '';
 
     if (category) {
         document.getElementById('categoryModalTitle').textContent = 'Editar Categoria';
@@ -2291,6 +2261,7 @@ function openCategoryModal(category = null) {
         document.getElementById('categoryModalTitle').textContent = 'Nova Categoria';
     }
 
+    setupCategoryIcons(category);
     modal.style.display = 'block';
 }
 
@@ -2303,11 +2274,13 @@ async function saveCategory(event) {
 
     const categoryId = document.getElementById('categoryId').value;
     const categoryData = {
+        icon: document.querySelector('#categoryIcons :checked').value,
         name: document.getElementById('categoryName').value,
         description: document.getElementById('categoryDescription').value
     };
 
     try {
+        let savedId = categoryId;
         if (categoryId) {
             await apiCall(`/api/categories/${categoryId}`, {
                 method: 'PUT',
@@ -2315,14 +2288,24 @@ async function saveCategory(event) {
             });
             showNotification('Categoria atualizada com sucesso!', 'success');
         } else {
-            await apiCall('/api/categories', {
+            const created = await apiCall('/api/categories', {
                 method: 'POST',
                 body: JSON.stringify(categoryData)
             });
+            savedId = created.id;
             showNotification('Categoria criada com sucesso!', 'success');
         }
 
         await loadCategories();
+        const saved = categories.find(c => c._id === savedId);
+        if (saved) {
+            const key = 'fluxy.icon.' + savedId;
+            if (saved.icon === categoryData.icon) localStorage.removeItem(key);
+            else {
+                localStorage.setItem(key, categoryData.icon);
+                showNotification('Servidor antigo. Ícone salvo apenas neste navegador.', 'warning');
+            }
+        }
         displayCategories();
         updateCategorySelects();
         closeCategoryModal();
@@ -2472,16 +2455,16 @@ function buildTrendDatasets() {
             {
                 label: 'Receitas',
                 data: [],
-                borderColor: '#16A34A',
-                backgroundColor: 'rgba(22, 163, 74, 0.1)',
+                borderColor: getComputedStyle(document.body).getPropertyValue('--ink-chart').trim(),
+                backgroundColor: 'rgba(114, 126, 119, 0.1)',
                 fill: true,
                 tension: 0.4
             },
             {
                 label: 'Despesas',
                 data: [],
-                borderColor: '#DC2626',
-                backgroundColor: 'rgba(220, 38, 38, 0.1)',
+                borderColor: '#9fae99',
+                backgroundColor: 'rgba(159, 174, 153, 0.1)',
                 fill: true,
                 tension: 0.4
             }
@@ -2491,14 +2474,14 @@ function buildTrendDatasets() {
         {
             label: 'Receitas',
             data: [],
-            backgroundColor: '#2563EB',
+            backgroundColor: getComputedStyle(document.body).getPropertyValue('--ink-chart').trim(),
             borderRadius: 6,
             maxBarThickness: 28
         },
         {
             label: 'Despesas',
             data: [],
-            backgroundColor: '#DC2626',
+            backgroundColor: '#9fae99',
             borderRadius: 6,
             maxBarThickness: 28
         }
@@ -2560,7 +2543,7 @@ function createCategoryPieChart() {
             datasets: [{
                 data: [],
                 backgroundColor: [],
-                borderColor: getComputedStyle(document.body).getPropertyValue('--bg-card').trim() || '#fff',
+                borderColor: '#222421',
                 borderWidth: 2
             }]
         },
@@ -2569,7 +2552,7 @@ function createCategoryPieChart() {
             maintainAspectRatio: false,
             plugins: {
                 legend: {
-                    position: 'right'
+                    position: 'right', labels: { color: '#f4f5ef' }
                 },
                 percentageLabels: {}
             }
@@ -2672,6 +2655,16 @@ function updateMonthlyTrendChart() {
             : date.toLocaleDateString('pt-BR', { month: 'short' }).replace(/^\w/, c => c.toUpperCase());
     });
 
+    const net = incomeData.map((value, i) => value - expenseData[i]);
+    const low = Math.min(...net);
+    const range = Math.max(...net) - low;
+    const points = net.map((value, i) => {
+        const y = range ? 27 - 24 * (value - low) / range : 15;
+        return (2 + 96 * i / (net.length - 1)) + ',' + y;
+    });
+    document.getElementById('balanceTrend').innerHTML =
+        '<polyline fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" points="' + points.join(' ') + '"/>';
+
     charts.monthlyTrend.data.labels = labels;
     charts.monthlyTrend.data.datasets[0].data = incomeData;
     charts.monthlyTrend.data.datasets[1].data = expenseData;
@@ -2681,7 +2674,7 @@ function updateMonthlyTrendChart() {
 function updateCategoryPieChart() {
     if (!charts.categoryPie) return;
 
-    const currentMonth = new Date().toISOString().slice(0, 7);
+    const currentMonth = todayLocalISODate().slice(0, 7);
     const monthExpenses = transactions.filter(t => t.month === currentMonth);
 
     const categoryData = {};
@@ -2692,10 +2685,11 @@ function updateCategoryPieChart() {
     });
 
     const colors = [
-        '#2563EB', '#16A34A', '#F59E0B', '#DC2626',
-        '#8B5CF6', '#06B6D4', '#EC4899', '#14B8A6'
+        '#adc5ad', '#dfc3a0', '#9baec6', '#d69889',
+        '#b9abd3', '#a5cdcc', '#deb5c2', '#789586'
     ];
 
+    document.getElementById('categoryEmpty').hidden = monthExpenses.length > 0;
     charts.categoryPie.data.labels = Object.keys(categoryData);
     charts.categoryPie.data.datasets[0].data = Object.values(categoryData);
     charts.categoryPie.data.datasets[0].backgroundColor = colors.slice(0, Object.keys(categoryData).length);
@@ -2750,8 +2744,8 @@ function updateExpenseDistributionChart() {
     });
 
     const colors = [
-        '#2563EB', '#16A34A', '#F59E0B', '#DC2626',
-        '#8B5CF6', '#06B6D4', '#EC4899', '#14B8A6'
+        '#adc5ad', '#dfc3a0', '#9baec6', '#d69889',
+        '#b9abd3', '#a5cdcc', '#deb5c2', '#789586'
     ];
 
     charts.expenseDistribution.data.labels = Object.keys(categoryData);
@@ -2763,21 +2757,26 @@ function updateExpenseDistributionChart() {
 function updateChartsTheme() {
     const isDark = document.body.getAttribute('data-theme') === 'dark';
     const textColor = isDark ? '#F3F4F6' : '#111827';
-    const gridColor = isDark ? '#232B3D' : '#E5E7EB';
+    const gridColor = isDark ? '#40443d' : '#e2e5dd';
 
     Object.values(charts).forEach(chart => {
         if (chart && chart.options) {
             if (chart.options.plugins && chart.options.plugins.legend) {
-                chart.options.plugins.legend.labels = chart.options.plugins.legend.labels || {};
-                chart.options.plugins.legend.labels.color = textColor;
+                chart.options.plugins.legend.labels ??= {};
+                chart.options.plugins.legend.labels.color = chart === charts.categoryPie ? '#f4f5ef' : textColor;
+                if (chart === charts.monthlyTrend) {
+                    const {backgroundColor, borderColor} = buildTrendDatasets()[0];
+                    chart.data.datasets[0].backgroundColor = backgroundColor;
+                    if (borderColor) chart.data.datasets[0].borderColor = borderColor;
+                }
             }
 
             if (chart.options.scales) {
                 ['x', 'y'].forEach(axis => {
                     if (chart.options.scales[axis]) {
-                        chart.options.scales[axis].ticks = chart.options.scales[axis].ticks || {};
+                        chart.options.scales[axis].ticks ??= {};
                         chart.options.scales[axis].ticks.color = textColor;
-                        chart.options.scales[axis].grid = chart.options.scales[axis].grid || {};
+                        chart.options.scales[axis].grid ??= {};
                         chart.options.scales[axis].grid.color = gridColor;
                     }
                 });
@@ -2807,7 +2806,7 @@ async function exportData(format) {
         a.style.display = 'none';
         a.href = url;
 
-        const date = new Date().toISOString().split('T')[0];
+        const date = todayLocalISODate();
         a.download = `financeiro_${date}.${format === 'excel' ? 'xlsx' : format}`;
 
         document.body.appendChild(a);
@@ -2856,7 +2855,8 @@ async function handleImport(event) {
         showNotification(`Importação concluída! ${data.imported} registro(s) importado(s).`, 'success');
 
         // Recarrega tudo: transações novas + saldo da conta recalculado no backend
-        await Promise.all([loadTransactions(), loadAccounts()]);
+        await Promise.all([loadTransactions(), loadIncomes(), loadAccounts(), loadCategories(), loadGoals()]);
+        await updateAllDisplays();
     } catch (error) {
         console.error('Erro ao importar:', error);
         showNotification(error.message || 'Erro ao importar dados', 'error');
@@ -2968,7 +2968,7 @@ function openTransferModal() {
     };
 
     accounts.forEach(account => {
-        const label = `${escapeHtml(account.name)} (${typeLabels[account.type] || account.type}) — R$ ${formatCurrency(account.balance || 0)}`;
+        const label = `${account.name} (${typeLabels[account.type] || account.type}) — R$ ${formatCurrency(account.balance || 0)}`;
         const optFrom = new Option(label, account._id);
         const optTo = new Option(label, account._id);
         fromSelect.appendChild(optFrom);
@@ -2983,7 +2983,7 @@ function openTransferModal() {
             const isCreditCard = selected.type === 'cartao';
             balanceInfo.innerHTML = `
                 <span class="transfer-balance-label">
-                    ${isCreditCard ? '💳 Limite disponível:' : '💰 Saldo disponível:'}
+                    ${isCreditCard ? 'Limite disponível:' : 'Saldo disponível:'}
                     <strong>R$ ${formatCurrency(selected.balance || 0)}</strong>
                 </span>
             `;
@@ -3046,8 +3046,8 @@ async function submitTransfer(e) {
         showNotification(result.message || 'Transferência realizada!', 'success');
         closeTransferModal();
 
-        // Re-fetch em background para garantir sincronização
-        loadAccounts();
+        await loadAccounts();
+        updateOverview();
     } catch (error) {
         showNotification(error.message || 'Erro ao realizar transferência.', 'error');
     }
@@ -3072,13 +3072,13 @@ async function openTransferHistoryModal() {
                     </div>
                     <div class="transfer-history-details">
                         <span class="transfer-description">${escapeHtml(t.description || 'Transferência')}</span>
-                        <span class="transfer-date">${t.date || ''}</span>
+                        <span class="transfer-date">${escapeHtml(t.date)}</span>
                     </div>
                 </div>
                 <div class="transfer-history-right">
                     <span class="transfer-amount">R$ ${formatCurrency(t.amount)}</span>
                     <button onclick="deleteTransfer('${t._id}')" class="btn-danger" title="Estornar transferência" style="padding: 0.3rem 0.6rem; font-size: 0.75rem;">
-                        ↩ Estornar
+                        ${fluxIcon('undo')} Estornar
                     </button>
                 </div>
             </div>

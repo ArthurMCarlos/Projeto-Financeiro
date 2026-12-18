@@ -111,14 +111,14 @@ function initializeTheme() {
     // Load saved theme
     const savedTheme = localStorage.getItem('theme') || 'light';
     body.setAttribute('data-theme', savedTheme);
-    themeToggle.textContent = savedTheme === 'dark' ? '☀️' : '🌙';
+    themeToggle.innerHTML = savedTheme === 'dark' ? fluxIcon('sun') : fluxIcon('moon');
 
     themeToggle.addEventListener('click', () => {
         const currentTheme = body.getAttribute('data-theme');
         const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
         body.setAttribute('data-theme', newTheme);
         localStorage.setItem('theme', newTheme);
-        themeToggle.textContent = newTheme === 'dark' ? '☀️' : '🌙';
+        themeToggle.innerHTML = newTheme === 'dark' ? fluxIcon('sun') : fluxIcon('moon');
         
         // Atualiza o tema dos gráficos se a função existir
         if (typeof updateChartsTheme === 'function') {

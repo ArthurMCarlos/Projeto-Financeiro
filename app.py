@@ -12,6 +12,7 @@ from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError, AutoR
 from bson import ObjectId
 import os
 import calendar
+import pytz
 from datetime import datetime, timedelta, timezone
 import pandas as pd
 import io
@@ -83,141 +84,29 @@ class MongoDBConnectionManager:
     pooling de conexões e mecanismos de keep-alive.
     """
     
-    _instance = None
-    
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._instance._initialized = False
-        return cls._instance
-    
     def __init__(self):
-        if self._initialized:
+        # O pool do PyMongo se reconecta sozinho. As coleções permanecem
+        # associadas ao mesmo cliente durante toda a vida do processo.
+        self.client = None
+        self.db = None
+        if not MONGODB_URI:
+            if os.environ.get('RENDER') or os.environ.get('FLASK_ENV') == 'production':
+                raise RuntimeError('Configure MONGODB_URI em produção')
+            print("Banco temporário em memória para desenvolvimento")
             return
-            
-        self.uri = MONGODB_URI
-        self.db_name = DATABASE_NAME
-        self._client = None
-        self._db = None
-        self._last_activity = 0
-        self._connection_timeout = 5000
-        self._socket_timeout = 10000
-        self._max_pool_size = 10
-        self._min_pool_size = 1
-        self._max_idle_time_ms = 30000
-        self._initialized = True
-        
-        self._connect()
-    
-    def _connect(self):
-        """Estabelece conexão com o MongoDB Atlas com configurações otimizadas."""
-        try:
-            self._client = MongoClient(
-                self.uri,
-                serverSelectionTimeoutMS=self._connection_timeout,
-                socketTimeoutMS=self._socket_timeout,
-                maxPoolSize=self._max_pool_size,
-                minPoolSize=self._min_pool_size,
-                maxIdleTimeMS=self._max_idle_time_ms,
-                waitQueueTimeoutMS=3000,
-                retryWrites=True,
-                retryReads=True,
-                heartbeatFrequencyMS=5000,
-                tls=True
-            )
-            
-            # Teste de conexão imediata
-            self._client.admin.command('ping')
-            self._db = self._client[self.db_name]
-            self._last_activity = time.time()
-            print(f"✅ Conectado ao MongoDB com sucesso! Banco: {self.db_name}")
-            
-        except ConnectionFailure as e:
-            print(f"❌ Erro ao conectar ao MongoDB: {e}")
-            print("⚠️ Usando armazenamento em memória")
-            self._db = None
-    
-    def _ensure_connection(self):
-        """Garante que a conexão está ativa, reconectando se necessário."""
-        current_time = time.time()
-        
-        # Verifica se passou muito tempo desde a última atividade
-        time_since_activity = current_time - self._last_activity
-        
-        # Se passaram mais de 5 minutos, tenta reconectar
-        if time_since_activity > 300:
-            try:
-                self._client.admin.command('ping')
-                self._last_activity = current_time
-            except (ConnectionFailure, ServerSelectionTimeoutError, AutoReconnect):
-                print("🔄 Conexão perdida, reconectando...")
-                self._reconnect()
-        else:
-            # Verificação rápida de conexão
-            try:
-                self._client.admin.command('ping')
-            except (ConnectionFailure, ServerSelectionTimeoutError, AutoReconnect):
-                print("🔄 Conexão instável, reconectando...")
-                self._reconnect()
-    
-    def _reconnect(self):
-        """Reconecta ao MongoDB de forma segura."""
-        try:
-            # Fecha conexão anterior se existir
-            if self._client is not None:
-                try:
-                    self._client.close()
-                except Exception:
-                    pass
-            
-            # Estabelece nova conexão
-            self._client = MongoClient(
-                self.uri,
-                serverSelectionTimeoutMS=self._connection_timeout,
-                socketTimeoutMS=self._socket_timeout,
-                maxPoolSize=self._max_pool_size,
-                minPoolSize=self._min_pool_size,
-                maxIdleTimeMS=self._max_idle_time_ms,
-                waitQueueTimeoutMS=3000,
-                retryWrites=True,
-                retryReads=True,
-                heartbeatFrequencyMS=5000,
-                serverMonitoringMode='stream',
-                tls=True
-            )
-            
-            self._db = self._client[self.db_name]
-            self._last_activity = time.time()
-            print("✅ Reconexão realizada com sucesso")
-            
-        except Exception as e:
-            print(f"❌ Erro durante reconexão: {e}")
-            self._db = None
-    
-    @property
-    def client(self):
-        """Retorna o cliente MongoDB, garantindo conexão ativa."""
-        if self._client is not None:
-            self._ensure_connection()
-        return self._client
-    
-    @property
-    def db(self):
-        """Retorna o banco de dados, garantindo conexão ativa."""
-        if self._client is not None:
-            self._ensure_connection()
-        return self._db
-    
-    def update_activity(self):
-        """Atualiza o timestamp de última atividade."""
-        self._last_activity = time.time()
-    
+        self.client = MongoClient(
+            MONGODB_URI, serverSelectionTimeoutMS=5000, socketTimeoutMS=10000,
+            maxPoolSize=10, minPoolSize=1, maxIdleTimeMS=30000,
+            waitQueueTimeoutMS=3000, retryWrites=True, retryReads=True,
+            heartbeatFrequencyMS=5000, tls=True
+        )
+        self.db = self.client[DATABASE_NAME]
+
     def close(self):
-        """Fecha a conexão de forma limpa."""
-        if self._client is not None:
-            self._client.close()
-            self._client = None
-            self._db = None
+        if self.client is not None:
+            self.client.close()
+            self.client = None
+            self.db = None
 
 
 # Inicializa o gerenciador de conexões
@@ -267,56 +156,26 @@ memory_storage = {
 # =====================================================
 
 def with_connection_retry(max_retries=3, delay=0.5):
-    """
-    Decorator que adiciona lógica de retry automático para operações
-    que podem falhar devido a perda de conexão.
-    """
+    """Só repetir leituras. Repetir uma escrita inteira pode duplicar lançamentos."""
     def decorator(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
-            last_exception = None
-
-            for attempt in range(max_retries):
+            attempts = max_retries if request.method == 'GET' else 1
+            for attempt in range(attempts):
                 try:
-                    result = f(*args, **kwargs)
-                    db_manager.update_activity()
-                    return result
-
-                except (AutoReconnect, ConnectionFailure, ServerSelectionTimeoutError) as e:
-                    last_exception = e
-                    print(f"⚠️ Tentativa {attempt + 1}/{max_retries} falhou: {e}")
-
-                    if attempt < max_retries - 1:
-                        wait_time = delay * (2 ** attempt)
-                        time.sleep(wait_time)
-
-                        try:
-                            db_manager._reconnect()
-                            global db, users_collection, transactions_collection
-                            global categories_collection, incomes_collection, budgets_collection
-                            global accounts_collection, goals_collection, credit_card_resets_collection
-                            global transfers_collection
-
-                            db = db_manager.db
-                            if db is not None:
-                                users_collection = db.users
-                                transactions_collection = db.transactions
-                                categories_collection = db.categories
-                                incomes_collection = db.incomes
-                                budgets_collection = db.budgets
-                                accounts_collection = db.accounts
-                                goals_collection = db.goals
-                                credit_card_resets_collection = db.credit_card_resets
-                                transfers_collection = db.transfers
-                        except Exception:
-                            pass
-                    else:
-                        print("❌ Todas as tentativas de reconexão falharam")
+                    return f(*args, **kwargs)
+                except ConnectionFailure:
+                    if attempt + 1 == attempts:
                         raise
-
-            raise last_exception
+                    time.sleep(delay * (2 ** attempt))
         return decorated_function
     return decorator
+
+
+@app.errorhandler(ConnectionFailure)
+def database_unavailable(error):
+    return jsonify({'message': 'Banco de dados temporariamente indisponível'}), 503
+
 
 # Authentication decorator
 def token_required(f):
@@ -435,111 +294,107 @@ def update_account_balance(user_id, account_id, amount_change):
 
     except Exception as e:
         print(f"Erro ao atualizar saldo da conta {account_id}: {e}")
+        raise
+
+
+def find_account(user_id, account_id):
+    if db_manager.db is not None:
+        return accounts_collection.find_one({'_id': safe_object_id(account_id), 'user_id': user_id})
+    return next((a for a in memory_storage['accounts']
+                 if a['_id'] == account_id and a['user_id'] == user_id), None)
+
+
+def account_cycle(user_id, account_id):
+    if not account_id:
+        return None
+    account = find_account(user_id, account_id)
+    if not account:
+        raise ValueError('Conta não encontrada')
+    return account.get('cycle_id')
+
+
+def affects_balance(user_id, entry, field='account_id'):
+    account_id = entry.get(field)
+    if not account_id:
+        return False
+    account = find_account(user_id, account_id)
+    if not account:
+        return False
+    if account['type'] != 'cartao':
+        return True
+    if account.get('cycle_id'):
+        return entry.get(field + '_cycle') == account['cycle_id']
+    # Histórico anterior à identificação de ciclos. Datas do Mongo são UTC.
+    reset = account.get('last_reset_date')
+    if not reset:
+        return True
+    created = entry.get('created_at')
+    return bool(created and created.replace(tzinfo=timezone.utc) > reset.replace(tzinfo=timezone.utc))
+
+
+def apply_entry_edit(user_id, original, changes, before, after):
+    old_id = original.get('account_id')
+    new_id = changes.get('account_id', old_id)
+    if old_id == new_id:
+        if before != after and affects_balance(user_id, original):
+            update_account_balance(user_id, old_id, after - before)
+        return
+    if affects_balance(user_id, original):
+        update_account_balance(user_id, old_id, -before)
+    if new_id:
+        update_account_balance(user_id, new_id, after)
+
+
+def account_activity(user_id, account_id):
+    def entries(name, field='account_id'):
+        query = {'user_id': user_id, field: account_id}
+        if db_manager.db is not None:
+            return db_manager.db[name].find(query)
+        return (row for row in memory_storage[name]
+                if row['user_id'] == user_id and row.get(field) == account_id)
+
+    net = sum(row.get('amount', 0) for row in entries('incomes'))
+    net += sum(row.get('income', 0) - row.get('expense', 0) for row in entries('transactions'))
+    net += sum(row['amount'] for row in entries('transfers', 'to_account_id'))
+    net -= sum(row['amount'] for row in entries('transfers', 'from_account_id'))
+    return round(net, 2)
 
 
 def recalculate_account_balance(user_id, account_id):
-    if not account_id:
+    account = find_account(user_id, account_id)
+    if not account or account['type'] == 'cartao':
         return
-
-    try:
-        # Verificar se é um cartão de crédito - NÃO recalcular!
-        if db_manager.db is not None:
-            account_check = accounts_collection.find_one({
-                '_id': safe_object_id(account_id),
-                'user_id': user_id
-            })
-        else:
-            account_check = next((a for a in memory_storage['accounts']
-                               if a['_id'] == account_id and a['user_id'] == user_id), None)
-        
-        # Se for cartão de crédito, não recalcular - o saldo já é gerenciado corretamente
-        if account_check and account_check.get('type') == 'cartao':
-            print(f"ℹ️ Pulando recalculo para cartão de crédito {account_id} - saldo gerenciado automaticamente")
-            return
-        
-        total_change = 0
-
-        if db_manager.db is not None:
-            incomes_cursor = incomes_collection.find({
-                'user_id': user_id,
-                'account_id': account_id
-            })
-
-            for income in incomes_cursor:
-                total_change += income.get('amount', 0)
-
-            transactions_cursor = transactions_collection.find({
-                'user_id': user_id,
-                'account_id': account_id
-            })
-
-            for transaction in transactions_cursor:
-                total_change += transaction.get('income', 0)
-                total_change -= transaction.get('expense', 0)
-
-            # Incluir transferências no recálculo
-            transfers_in = db_manager.db.transfers.find({
-                'user_id': user_id,
-                'to_account_id': account_id
-            })
-            for transfer in transfers_in:
-                total_change += transfer.get('amount', 0)
-
-            transfers_out = db_manager.db.transfers.find({
-                'user_id': user_id,
-                'from_account_id': account_id
-            })
-            for transfer in transfers_out:
-                total_change -= transfer.get('amount', 0)
-
-            accounts_collection.update_one(
-                {'_id': safe_object_id(account_id), 'user_id': user_id},
-                {'$set': {
-                    'balance': round(total_change, 2),
-                    'updated_at': datetime.now(timezone.utc)
-                }}
-            )
-        else:
-            incomes = [i for i in memory_storage['incomes']
-                      if i['user_id'] == user_id and i.get('account_id') == account_id]
-            transactions = [t for t in memory_storage['transactions']
-                           if t['user_id'] == user_id and t.get('account_id') == account_id]
-
-            for income in incomes:
-                total_change += income.get('amount', 0)
-
-            for transaction in transactions:
-                total_change += transaction.get('income', 0)
-                total_change -= transaction.get('expense', 0)
-
-            # Incluir transferências no recálculo em memória
-            transfers_in = [t for t in memory_storage.get('transfers', [])
-                           if t['user_id'] == user_id and t.get('to_account_id') == account_id]
-            for transfer in transfers_in:
-                total_change += transfer.get('amount', 0)
-
-            transfers_out = [t for t in memory_storage.get('transfers', [])
-                            if t['user_id'] == user_id and t.get('from_account_id') == account_id]
-            for transfer in transfers_out:
-                total_change -= transfer.get('amount', 0)
-
-            account = next((a for a in memory_storage['accounts']
-                           if a['_id'] == account_id and a['user_id'] == user_id), None)
-
-            if account:
-                account['balance'] = round(total_change, 2)
-                account['updated_at'] = datetime.now(timezone.utc)
-
-    except Exception as e:
-        print(f"Erro ao recalcular saldo da conta {account_id}: {e}")
+    net = account_activity(user_id, account_id)
+    # Contas legadas não separavam o saldo inicial do saldo corrente.
+    opening = account.get('initial_balance', round(account.get('balance', 0) - net, 2))
+    values = {'initial_balance': opening, 'balance': round(opening + net, 2),
+              'updated_at': datetime.now(timezone.utc)}
+    if db_manager.db is None:
+        account.update(values)
+    else:
+        result = accounts_collection.update_one(
+            {'_id': account['_id'], 'user_id': user_id, 'balance': account.get('balance')},
+            {'$set': values})
+        if not result.matched_count:
+            raise ValueError('Saldo alterado durante o recálculo. Tente novamente.')
 
 
-# =====================================================
-# FUNÇÕES DE RESET AUTOMÁTICO DE CARTÃO DE CRÉDITO
-# =====================================================
+BUSINESS_TZ = pytz.timezone('America/Sao_Paulo')
+
+
+def business_date(value):
+    # MongoDB pode devolver datas UTC sem informação explícita de fuso.
+    if not isinstance(value, datetime):
+        if len(str(value)) == 10:
+            return datetime.fromisoformat(str(value)).date()
+        value = datetime.fromisoformat(str(value))
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(BUSINESS_TZ).date()
+
 
 def check_and_reset_credit_cards(user_id):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(BUSINESS_TZ)
     today = now.day
     # Número de dias do mês atual
     days_in_month = calendar.monthrange(now.year, now.month)[1]
@@ -560,16 +415,8 @@ def check_and_reset_credit_cards(user_id):
 
             for card in credit_cards:
                 last_reset = card.get('last_reset_date')
-                today_date = datetime.now(timezone.utc).date()
-
-                if last_reset:
-                    if isinstance(last_reset, datetime):
-                        last_reset_date = last_reset.date()
-                    else:
-                        last_reset_date = datetime.fromisoformat(str(last_reset)).date()
-
-                    if last_reset_date == today_date:
-                        continue
+                if last_reset and business_date(last_reset) == now.date():
+                    continue
 
                 credit_limit = card.get('credit_limit', 0)
                 old_balance = card.get('balance', 0)
@@ -578,6 +425,7 @@ def check_and_reset_credit_cards(user_id):
                     {'_id': card['_id']},
                     {'$set': {
                         'balance': credit_limit,
+                        'cycle_id': get_next_id(),
                         'last_reset_date': datetime.now(timezone.utc),
                         'updated_at': datetime.now(timezone.utc)
                     }}
@@ -605,25 +453,18 @@ def check_and_reset_credit_cards(user_id):
             credit_cards = [a for a in memory_storage['accounts']
                            if a['user_id'] == user_id and
                            a['type'] == 'cartao' and
-                           a.get('closing_day') == today]
+                           min(a.get('closing_day', 1), days_in_month) == today]
 
             for card in credit_cards:
                 last_reset = card.get('last_reset_date')
-                today_date = datetime.now(timezone.utc).date()
-
-                if last_reset:
-                    if isinstance(last_reset, datetime):
-                        last_reset_date = last_reset.date()
-                    else:
-                        last_reset_date = datetime.fromisoformat(str(last_reset)).date()
-
-                    if last_reset_date == today_date:
-                        continue
+                if last_reset and business_date(last_reset) == now.date():
+                    continue
 
                 credit_limit = card.get('credit_limit', 0)
                 old_balance = card.get('balance', 0)
 
                 card['balance'] = credit_limit
+                card['cycle_id'] = get_next_id()
                 card['last_reset_date'] = datetime.now(timezone.utc)
                 card['updated_at'] = datetime.now(timezone.utc)
 
@@ -687,6 +528,7 @@ def force_reset_credit_card(user_id, account_id):
                 {'_id': safe_object_id(account_id)},
                 {'$set': {
                     'balance': new_balance,
+                    'cycle_id': get_next_id(),
                     'last_reset_date': datetime.now(timezone.utc),
                     'updated_at': datetime.now(timezone.utc)
                 }}
@@ -727,6 +569,7 @@ def force_reset_credit_card(user_id, account_id):
             new_balance = round(float(credit_limit), 2)
 
             card['balance'] = new_balance
+            card['cycle_id'] = get_next_id()
             card['last_reset_date'] = datetime.now(timezone.utc)
             card['updated_at'] = datetime.now(timezone.utc)
 
@@ -754,46 +597,21 @@ def index():
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <title>Organização Financeira - API</title>
-        <style>
-            body {
-                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-                margin: 0; padding: 40px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                min-height: 100vh; color: white;
-            }
-            .container { max-width: 800px; margin: 0 auto; }
-            .header { text-align: center; margin-bottom: 40px; }
-            .header h1 { font-size: 3rem; margin-bottom: 10px; }
-            .header p { font-size: 1.2rem; opacity: 0.9; }
-            .status {
-                background: rgba(255,255,255,0.1); padding: 30px; border-radius: 15px;
-                margin: 20px 0; backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.2);
-            }
-            .success { border-left: 5px solid #4ade80; }
-            .btn {
-                display: inline-block; background: rgba(255,255,255,0.2);
-                color: white; padding: 15px 30px; text-decoration: none;
-                border-radius: 50px; margin: 10px; transition: all 0.3s;
-                border: 2px solid rgba(255,255,255,0.3);
-            }
-            .btn:hover {
-                background: rgba(255,255,255,0.3);
-                transform: translateY(-2px); box-shadow: 0 10px 25px rgba(0,0,0,0.2);
-            }
-        </style>
+        <link rel="stylesheet" href="/fluxy.css">
     </head>
-    <body>
+    <body class="landing">
         <div class="container">
             <div class="header">
-                <h1>💰 Organização Financeira</h1>
-                <p>API Backend - Sistema Completo de Gestão Financeira</p>
+                <h1>Fluxy</h1>
+                <p>Organização financeira</p>
             </div>
 
             <div class="status success">
-                <h3>✅ API Online e Funcionando</h3>
-                <p>Backend Flask rodando com sucesso!</p>
+                <h3>Sistema online</h3>
+                <p>API Flask disponível</p>
                 <p>Database: """ + ("MongoDB Atlas" if db_status else "Memory Storage") + """</p>
                 <div style="text-align: center;">
-                    <a href="/login.html" class="btn">🔐 Acessar Sistema</a>
+                    <a href="/login.html" class="btn">Acessar Fluxy →</a>
                 </div>
             </div>
         </div>
@@ -876,6 +694,7 @@ def register():
 
     default_account = {
         'name': 'Conta Principal',
+        'initial_balance': 0,
         'type': 'corrente',
         'balance': 0,
         'user_id': user_id,
@@ -947,6 +766,10 @@ def get_categories(current_user):
 
     return jsonify({'categories': serialize_doc(categories)})
 
+CATEGORY_ICONS = ('auto', 'food', 'cart', 'car', 'home', 'health', 'book', 'play',
+                  'shirt', 'grid', 'work', 'trend', 'card', 'bill', 'calendar', 'goal', 'tag')
+
+
 @app.route('/api/categories', methods=['POST'])
 @token_required
 @with_connection_retry(max_retries=3)
@@ -955,6 +778,9 @@ def create_category(current_user):
 
     if not data or 'name' not in data:
         return jsonify({'message': 'Nome da categoria é obrigatório'}), 400
+
+    if data.get('icon', 'auto') not in CATEGORY_ICONS:
+        return jsonify({'message': 'Ícone inválido'}), 400
 
     user_id = str(current_user['_id'])
 
@@ -971,6 +797,7 @@ def create_category(current_user):
         return jsonify({'message': 'Já existe uma categoria com este nome'}), 409
 
     category_data = {
+        'icon': data.get('icon', 'auto'),
         'name': data['name'],
         'description': data.get('description', ''),
         'user_id': user_id,
@@ -1014,7 +841,9 @@ def update_category(current_user, category_id):
             return jsonify({'message': 'Já existe uma categoria com este nome'}), 409
 
     update_data = {}
-    for field in ['name', 'description']:
+    if data.get('icon', 'auto') not in CATEGORY_ICONS:
+        return jsonify({'message': 'Ícone inválido'}), 400
+    for field in ['name', 'description', 'icon']:
         if field in data:
             update_data[field] = data[field]
 
@@ -1112,6 +941,7 @@ def create_transaction(current_user):
     user_id = str(current_user['_id'])
 
     transaction_data = {
+        'account_id_cycle': account_cycle(user_id, data.get('account_id')),
         'month': data['month'],
         'date': data.get('date'),
         'reason': data['reason'],
@@ -1165,6 +995,8 @@ def update_transaction(current_user, transaction_id):
         if field in data:
             update_data[field] = float(data[field]) if field in ['expense', 'current_value', 'income'] else data[field]
 
+    if 'account_id' in update_data and update_data['account_id'] != original.get('account_id'):
+        update_data['account_id_cycle'] = account_cycle(user_id, update_data['account_id'])
     update_data['updated_at'] = datetime.now(timezone.utc)
 
     # ── 3. Aplicar atualização no banco ────────────────────────────────────
@@ -1174,45 +1006,14 @@ def update_transaction(current_user, transaction_id):
             {'$set': update_data}
         )
     else:
-        original.update(update_data)
+        stored = original
+        original = stored.copy()
+        stored.update(update_data)
 
-    # ── 4. Corrigir saldos quando valores financeiros ou conta mudam ───────
-    fields_changed = {'account_id', 'expense', 'income'} & set(update_data.keys())
-    if fields_changed:
-        old_account_id = original.get('account_id')
-        new_account_id = update_data.get('account_id', old_account_id)
-        account_changed = 'account_id' in update_data and new_account_id != old_account_id
-
-        old_expense = original.get('expense', 0)
-        old_income  = original.get('income', 0)
-        new_expense = update_data.get('expense', old_expense)
-        new_income  = update_data.get('income', old_income)
-
-        def _is_credit_card(acc_id):
-            if not acc_id:
-                return False
-            if db_manager.db is not None:
-                acc = accounts_collection.find_one({'_id': safe_object_id(acc_id), 'user_id': user_id})
-            else:
-                acc = next((a for a in memory_storage['accounts']
-                            if a['_id'] == acc_id and a['user_id'] == user_id), None)
-            return acc.get('type') == 'cartao' if acc else False
-
-        if account_changed:
-            # Revert the old account (undo the original transaction)
-            if old_account_id:
-                revert_change = -(old_income - old_expense)
-                update_account_balance(user_id, old_account_id, revert_change)
-            # Apply the new values to the new account
-            if new_account_id:
-                apply_change = new_income - new_expense
-                update_account_balance(user_id, new_account_id, apply_change)
-        else:
-            # Same account — apply the diff between old and new values
-            if new_account_id:
-                diff = (new_income - new_expense) - (old_income - old_expense)
-                if diff != 0:
-                    update_account_balance(user_id, new_account_id, diff)
+    edited = {**original, **update_data}
+    apply_entry_edit(user_id, original, update_data,
+                     original.get('income', 0) - original.get('expense', 0),
+                     edited.get('income', 0) - edited.get('expense', 0))
 
     return jsonify({'message': 'Transação atualizada com sucesso'})
 
@@ -1231,7 +1032,7 @@ def delete_transaction(current_user, transaction_id):
         if not transaction:
             return jsonify({'message': 'Transação não encontrada'}), 404
 
-        if transaction.get('account_id'):
+        if affects_balance(user_id, transaction):
             expense = transaction.get('expense', 0)
             income = transaction.get('income', 0)
             net_change = -(income - expense)
@@ -1248,7 +1049,7 @@ def delete_transaction(current_user, transaction_id):
         if not transaction:
             return jsonify({'message': 'Transação não encontrada'}), 404
 
-        if transaction.get('account_id'):
+        if affects_balance(user_id, transaction):
             expense = transaction.get('expense', 0)
             income = transaction.get('income', 0)
             net_change = -(income - expense)
@@ -1286,6 +1087,7 @@ def create_income(current_user):
     user_id = str(current_user['_id'])
 
     income_data = {
+        'account_id_cycle': account_cycle(user_id, data.get('account_id')),
         'month': data['month'],
         'date': data.get('date'),
         'source': data['source'],
@@ -1333,6 +1135,8 @@ def update_income(current_user, income_id):
         if field in data:
             update_data[field] = float(data[field]) if field == 'amount' else data[field]
 
+    if 'account_id' in update_data and update_data['account_id'] != original.get('account_id'):
+        update_data['account_id_cycle'] = account_cycle(user_id, update_data['account_id'])
     update_data['updated_at'] = datetime.now(timezone.utc)
 
     # ── 3. Persistir ───────────────────────────────────────────────────────
@@ -1342,42 +1146,12 @@ def update_income(current_user, income_id):
             {'$set': update_data}
         )
     else:
-        original.update(update_data)
+        stored = original
+        original = stored.copy()
+        stored.update(update_data)
 
-    # ── 4. Corrigir saldos ────────────────────────────────────────────────
-    fields_changed = {'account_id', 'amount'} & set(update_data.keys())
-    if not fields_changed:
-        return jsonify({'message': 'Receita atualizada com sucesso'})
-
-    old_account_id = original.get('account_id')
-    new_account_id = update_data.get('account_id', old_account_id)
-    old_amount     = original.get('amount', 0)
-    new_amount     = update_data.get('amount', old_amount)
-    account_changed = 'account_id' in update_data and new_account_id != old_account_id
-
-    def _is_credit_card(acc_id):
-        if not acc_id:
-            return False
-        if db_manager.db is not None:
-            acc = accounts_collection.find_one({'_id': safe_object_id(acc_id), 'user_id': user_id})
-        else:
-            acc = next((a for a in memory_storage['accounts']
-                        if a['_id'] == acc_id and a['user_id'] == user_id), None)
-        return acc.get('type') == 'cartao' if acc else False
-
-    if account_changed:
-        # Desfaz o valor antigo na conta antiga
-        if old_account_id and not _is_credit_card(old_account_id):
-            update_account_balance(user_id, old_account_id, -old_amount)
-        # Aplica o novo valor na nova conta
-        if new_account_id and not _is_credit_card(new_account_id):
-            update_account_balance(user_id, new_account_id, new_amount)
-    elif 'amount' in update_data and old_account_id:
-        # Mesma conta, apenas valor mudou — aplica a diferença
-        if not _is_credit_card(old_account_id):
-            diff = new_amount - old_amount
-            if diff != 0:
-                update_account_balance(user_id, old_account_id, diff)
+    apply_entry_edit(user_id, original, update_data, original['amount'],
+                     update_data.get('amount', original['amount']))
 
     return jsonify({'message': 'Receita atualizada com sucesso'})
 
@@ -1396,7 +1170,7 @@ def delete_income(current_user, income_id):
         if not income:
             return jsonify({'message': 'Receita não encontrada'}), 404
 
-        if income.get('account_id'):
+        if affects_balance(user_id, income):
             update_account_balance(user_id, income['account_id'], -float(income.get('amount', 0)))
 
         result = incomes_collection.delete_one({
@@ -1410,7 +1184,7 @@ def delete_income(current_user, income_id):
         if not income:
             return jsonify({'message': 'Receita não encontrada'}), 404
 
-        if income.get('account_id'):
+        if affects_balance(user_id, income):
             update_account_balance(user_id, income['account_id'], -float(income.get('amount', 0)))
 
         memory_storage['incomes'].remove(income)
@@ -1583,6 +1357,8 @@ def create_account(current_user):
         account_data['closing_day'] = closing_day
         account_data['balance'] = credit_limit
         account_data['last_reset_date'] = None
+    else:
+        account_data['initial_balance'] = account_data['balance']
 
     if db_manager.db is not None:
         result = accounts_collection.insert_one(account_data)
@@ -1601,6 +1377,9 @@ def update_account(current_user, account_id):
     data = request.get_json()
     user_id = str(current_user['_id'])
 
+    account = find_account(user_id, account_id)
+    if not account:
+        return jsonify({'message': 'Conta não encontrada'}), 404
     update_data = {}
     for field in ['name', 'type', 'balance', 'credit_limit', 'closing_day']:
         if field in data:
@@ -1614,16 +1393,37 @@ def update_account(current_user, account_id):
             else:
                 update_data[field] = data[field]
 
+    old_card = account['type'] == 'cartao'
+    new_card = update_data.get('type', account['type']) == 'cartao'
+    if new_card:
+        # O cliente antigo envia o limite inteiro no campo balance até ao renomear.
+        update_data.pop('balance', None)
+        limit = update_data.get('credit_limit', account.get('credit_limit', 0))
+        if limit < 0:
+            raise ValueError('Limite inválido')
+        if not old_card:
+            update_data['balance'] = limit
+        elif limit != account.get('credit_limit', 0):
+            used = account.get('credit_limit', 0) - account.get('balance', 0)
+            update_data['balance'] = round(limit - used, 2)
+    elif old_card or 'balance' in update_data:
+        current = update_data.get('balance', 0)
+        update_data['balance'] = current
+        update_data['initial_balance'] = round(current - account_activity(user_id, account_id), 2)
+
     update_data['updated_at'] = datetime.now(timezone.utc)
 
     if db_manager.db is not None:
+        query = {'_id': account['_id'], 'user_id': user_id}
+        if 'balance' in update_data:
+            query['balance'] = account.get('balance')
         result = accounts_collection.update_one(
-            {'_id': safe_object_id(account_id), 'user_id': user_id},
+            query,
             {'$set': update_data}
         )
 
         if result.matched_count == 0:
-            return jsonify({'message': 'Conta não encontrada'}), 404
+            return jsonify({'message': 'Conta alterada. Atualize antes de salvar.'}), 409
     else:
         account = next((a for a in memory_storage['accounts']
                        if a['_id'] == account_id and a['user_id'] == user_id), None)
@@ -1640,6 +1440,17 @@ def update_account(current_user, account_id):
 @with_connection_retry(max_retries=3)
 def delete_account(current_user, account_id):
     user_id = str(current_user['_id'])
+
+    # Não deixar lançamentos órfãos nem permitir estornos parciais.
+    for collection, field in [('transactions', 'account_id'), ('incomes', 'account_id'),
+                              ('transfers', 'from_account_id'), ('transfers', 'to_account_id')]:
+        if db_manager.db is not None:
+            linked = db_manager.db[collection].find_one({'user_id': user_id, field: account_id}, {'_id': 1})
+        else:
+            linked = any(row['user_id'] == user_id and row.get(field) == account_id
+                         for row in memory_storage[collection])
+        if linked:
+            return jsonify({'message': 'Conta com movimentações. Remova ou transfira os lançamentos e estorne as transferências vinculadas antes de excluir.'}), 409
 
     if db_manager.db is not None:
         result = accounts_collection.delete_one({
@@ -1840,24 +1651,19 @@ def get_credit_cards(current_user):
         credit_cards = [a for a in memory_storage['accounts']
                        if a['user_id'] == user_id and a['type'] == 'cartao']
 
-    today = datetime.now(timezone.utc).day
+    today = datetime.now(BUSINESS_TZ).date()
     cards_with_info = []
 
     for card in credit_cards:
         card_info = serialize_doc(card)
         closing_day = card.get('closing_day', 1)
 
-        if closing_day >= today:
-            days_until_closing = closing_day - today
-        else:
-            import calendar
-            current_month = datetime.now(timezone.utc).month
-            current_year = datetime.now(timezone.utc).year
-            days_in_month = calendar.monthrange(current_year, current_month)[1]
-            days_until_closing = (days_in_month - today) + closing_day
-
-        card_info['days_until_closing'] = days_until_closing
-        card_info['is_closing_today'] = closing_day == today
+        closing = today.replace(day=min(closing_day, calendar.monthrange(today.year, today.month)[1]))
+        if closing < today:
+            following = closing.replace(day=28) + timedelta(days=4)
+            closing = following.replace(day=min(closing_day, calendar.monthrange(following.year, following.month)[1]))
+        card_info['days_until_closing'] = (closing - today).days
+        card_info['is_closing_today'] = closing == today
         card_info['used_limit'] = card.get('credit_limit', 0) - card.get('balance', 0)
         card_info['usage_percentage'] = (
             (card_info['used_limit'] / card.get('credit_limit', 1)) * 100
@@ -1887,17 +1693,59 @@ def get_reset_history(current_user):
 
 
 # Goals Routes
+def user_rows(user_id, collection, **filters):
+    query = {'user_id': user_id, **filters}
+    if db_manager.db is not None:
+        return db_manager.db[collection].find(query)
+    return (r for r in memory_storage[collection] if all(r.get(k) == v for k, v in query.items()))
+
+
+def goal_progress(user_id, goals):
+    """Calcula o mês corrente sem sobrescrever metas manuais ou encerradas."""
+    active = [g for g in goals if g.get('automatic') and g.get('status') == 'ativa']
+    if not active:
+        return
+    month = datetime.now(BUSINESS_TZ).strftime('%Y-%m')
+    income = sum(r['amount'] for r in user_rows(user_id, 'incomes', month=month))
+    expenses = 0
+    by_category = {}
+    for row in user_rows(user_id, 'transactions', month=month):
+        income += row.get('income', 0)
+        expense = row.get('expense', 0)
+        expenses += expense
+        key = row.get('category_id')
+        by_category[key] = by_category.get(key, 0) + expense
+    for goal in active:
+        if goal['goal_type'] == 'income':
+            value = income
+        elif goal['goal_type'] == 'expense_limit':
+            key = goal.get('category_id')
+            value = by_category.get(key, 0) if key else expenses
+        else:
+            value = income - expenses
+        goal['current_amount'] = round(value, 2)
+
+
+def validate_goal(data):
+    if data.get('goal_type', 'savings') not in ('savings', 'income', 'expense_limit'):
+        raise ValueError('Tipo de meta inválido')
+    if data.get('status', 'ativa') not in ('ativa', 'concluida', 'pausada'):
+        raise ValueError('Status de meta inválido')
+    if 'target_amount' in data and float(data['target_amount']) <= 0:
+        raise ValueError('O valor alvo precisa ser positivo')
+    if 'deadline' in data:
+        datetime.strptime(data['deadline'], '%Y-%m-%d')
+    if not isinstance(data.get('automatic', False), bool):
+        raise ValueError('Modo de progresso inválido')
+
+
 @app.route('/api/goals', methods=['GET'])
 @token_required
 @with_connection_retry(max_retries=3)
 def get_goals(current_user):
     user_id = str(current_user['_id'])
-
-    if db_manager.db is not None:
-        goals = list(goals_collection.find({'user_id': user_id}))
-    else:
-        goals = [g for g in memory_storage['goals'] if g['user_id'] == user_id]
-
+    goals = [dict(g) for g in user_rows(user_id, 'goals')]
+    goal_progress(user_id, goals)
     return jsonify({'goals': serialize_doc(goals)})
 
 @app.route('/api/goals', methods=['POST'])
@@ -1912,7 +1760,12 @@ def create_goal(current_user):
 
     user_id = str(current_user['_id'])
 
+    validate_goal(data)
     goal_data = {
+        'description': data.get('description', ''),
+        'goal_type': data.get('goal_type', 'savings'),
+        'category_id': data.get('category_id'),
+        'automatic': data.get('automatic', False),
         'name': data['name'],
         'target_amount': float(data['target_amount']),
         'current_amount': float(data.get('current_amount', 0)),
@@ -1940,7 +1793,16 @@ def update_goal(current_user, goal_id):
     user_id = str(current_user['_id'])
 
     update_data = {}
-    for field in ['name', 'target_amount', 'current_amount', 'deadline', 'status']:
+    validate_goal(data)
+    if data.get('status') in ('concluida', 'pausada'):
+        key = safe_object_id(goal_id) if db_manager.db is not None else goal_id
+        previous = next(user_rows(user_id, 'goals', _id=key), None)
+        if previous and previous.get('automatic'):
+            snapshot = dict(previous)
+            goal_progress(user_id, [snapshot])
+            update_data['current_amount'] = snapshot['current_amount']
+    for field in ['name', 'target_amount', 'current_amount', 'deadline', 'status',
+                  'description', 'goal_type', 'category_id', 'automatic']:
         if field in data:
             if field in ['target_amount', 'current_amount']:
                 update_data[field] = float(data[field])
@@ -2056,7 +1918,7 @@ def create_transfer(current_user):
     to_id = data['to_account_id']
     amount = float(data['amount'])
     description = data.get('description', 'Transferência entre contas')
-    date = data.get('date', datetime.now(timezone.utc).strftime('%Y-%m'))
+    date = data.get('date', datetime.now(BUSINESS_TZ).strftime('%Y-%m'))
 
     if from_id == to_id:
         return jsonify({'message': 'Conta de origem e destino não podem ser iguais.'}), 400
@@ -2086,6 +1948,8 @@ def create_transfer(current_user):
 
     # Registrar a transferência
     transfer_data = {
+        'from_account_id_cycle': from_account.get('cycle_id'),
+        'to_account_id_cycle': to_account.get('cycle_id'),
         'user_id': user_id,
         'from_account_id': from_id,
         'from_account_name': from_account.get('name'),
@@ -2122,7 +1986,9 @@ def create_transfer(current_user):
                          '$set': {'updated_at': datetime.now(timezone.utc)}},
                         session=session
                     )
-        except Exception as e:
+        except (NotImplementedError, pymongo.errors.ConfigurationError, pymongo.errors.OperationFailure) as e:
+            if isinstance(e, pymongo.errors.OperationFailure) and e.code != 20:
+                raise
             print(f"⚠️ Transação atômica indisponível, usando caminho sequencial: {e}")
             result = db_manager.db.transfers.insert_one(transfer_data)
             transfer_id = str(result.inserted_id)
@@ -2179,9 +2045,12 @@ def delete_transfer(current_user, transfer_id):
         if not transfer:
             return jsonify({'message': 'Transferência não encontrada.'}), 404
 
-        # Reverter os saldos
-        update_account_balance(user_id, transfer['from_account_id'], transfer['amount'])
-        update_account_balance(user_id, transfer['to_account_id'], -transfer['amount'])
+        if not all(find_account(user_id, transfer[key]) for key in ('from_account_id', 'to_account_id')):
+            return jsonify({'message': 'Estorno bloqueado: uma das contas não existe mais.'}), 409
+        if affects_balance(user_id, transfer, 'from_account_id'):
+            update_account_balance(user_id, transfer['from_account_id'], transfer['amount'])
+        if affects_balance(user_id, transfer, 'to_account_id'):
+            update_account_balance(user_id, transfer['to_account_id'], -transfer['amount'])
 
         db_manager.db.transfers.delete_one({'_id': safe_object_id(transfer_id), 'user_id': user_id})
     else:
@@ -2189,8 +2058,12 @@ def delete_transfer(current_user, transfer_id):
         if not transfer:
             return jsonify({'message': 'Transferência não encontrada.'}), 404
 
-        update_account_balance(user_id, transfer['from_account_id'], transfer['amount'])
-        update_account_balance(user_id, transfer['to_account_id'], -transfer['amount'])
+        if not all(find_account(user_id, transfer[key]) for key in ('from_account_id', 'to_account_id')):
+            return jsonify({'message': 'Estorno bloqueado: uma das contas não existe mais.'}), 409
+        if affects_balance(user_id, transfer, 'from_account_id'):
+            update_account_balance(user_id, transfer['from_account_id'], transfer['amount'])
+        if affects_balance(user_id, transfer, 'to_account_id'):
+            update_account_balance(user_id, transfer['to_account_id'], -transfer['amount'])
         memory_storage['transfers'].remove(transfer)
 
     return jsonify({'message': 'Transferência estornada e excluída com sucesso!'})
@@ -2228,8 +2101,25 @@ def export_data(current_user, format):
             'Valor Recebido (R$)': t.get('income', 0)
         })
 
+    for item in user_rows(user_id, 'incomes'):
+        export_data.append({
+            'Data': item.get('date') or '',
+            'Mês': item.get('month', ''),
+            'Motivo': item.get('source', ''),
+            'Valor Gasto (R$)': 0,
+            'Valor Atual (R$)': 0,
+            'Categoria': '',
+            'Valor Recebido (R$)': item.get('amount', 0),
+            'Tipo': 'Receita'
+        })
+    for row in export_data:
+        row.setdefault('Tipo', 'Transação')
+        for field in ('Motivo', 'Categoria', 'Data', 'Mês'):
+            if str(row[field]).startswith(('=', '+', '-', '@')):
+                row[field] = "'" + str(row[field])
+    df = pd.DataFrame(export_data, columns=['Data', 'Mês', 'Motivo', 'Valor Gasto (R$)',
+                                           'Valor Atual (R$)', 'Categoria', 'Valor Recebido (R$)', 'Tipo'])
     if format == 'csv':
-        df = pd.DataFrame(export_data)
         output = io.StringIO()
         df.to_csv(output, index=False, encoding='utf-8')
         output.seek(0)
@@ -2242,7 +2132,6 @@ def export_data(current_user, format):
         )
 
     elif format == 'excel':
-        df = pd.DataFrame(export_data)
         output = io.BytesIO()
         with pd.ExcelWriter(output, engine='openpyxl') as writer:
             df.to_excel(writer, sheet_name='Transações', index=False)
@@ -2299,6 +2188,7 @@ def import_data(current_user):
             df = pd.read_csv(file)
         else:
             df = pd.read_excel(file)
+        df = df.fillna('')
 
         if db_manager.db is not None:
             categories = list(categories_collection.find({'user_id': user_id}))
@@ -2346,11 +2236,15 @@ def import_data(current_user):
             }
 
         # ── Fase 2: Construir todos os documentos em memória ──────────────────
+        existing_keys.update(r['idempotency_key'] for r in user_rows(user_id, 'incomes', account_id=account_id)
+                             if r.get('idempotency_key'))
+        incomes_to_insert = []
         transactions_to_insert = []
         imported_count = 0
         duplicates = 0
         errors = 0
         net_balance_change = 0.0
+        occurrences = {}
 
         for _, row in df.iterrows():
             try:
@@ -2363,16 +2257,35 @@ def import_data(current_user):
                 current_value = round(float(row.get('Valor Atual (R$)', 0) or 0), 2)
                 income = round(float(row.get('Valor Recebido (R$)', 0) or 0), 2)
 
+                is_income = row.get('Tipo') == 'Receita'
                 idempotency_key = hashlib.sha256(
                     f"{user_id}|{account_id}|{month}|{reason}|{expense}|{income}".encode('utf-8')
                 ).hexdigest()
 
+                if is_income:
+                    idempotency_key = 'income-' + idempotency_key
+                # Lançamentos iguais podem ocorrer mais de uma vez no mesmo arquivo.
+                ordinal = occurrences.get(idempotency_key, 0)
+                occurrences[idempotency_key] = ordinal + 1
+                if ordinal:
+                    idempotency_key += f'-{ordinal}'
                 if idempotency_key in existing_keys:
                     duplicates += 1
                     continue
                 existing_keys.add(idempotency_key)  # evita duplicar dentro do próprio arquivo também
 
+                if is_income:
+                    incomes_to_insert.append({
+                        'month': month, 'date': date_value, 'source': reason, 'amount': income,
+                        'account_id': account_id, 'account_id_cycle': target_account.get('cycle_id'),
+                        'user_id': user_id, 'idempotency_key': idempotency_key,
+                        'created_at': datetime.now(timezone.utc)
+                    })
+                    imported_count += 1
+                    net_balance_change += income
+                    continue
                 transactions_to_insert.append({
+                    'account_id_cycle': target_account.get('cycle_id'),
                     'month':            month,
                     'date':             date_value,
                     'reason':           reason,
@@ -2401,6 +2314,15 @@ def import_data(current_user):
                     t['_id'] = get_next_id()
                     memory_storage['transactions'].append(t)
 
+        if incomes_to_insert:
+            if db_manager.db is not None:
+                incomes_collection.insert_many(incomes_to_insert)
+            else:
+                for income_row in incomes_to_insert:
+                    income_row['_id'] = get_next_id()
+                    memory_storage['incomes'].append(income_row)
+
+        if transactions_to_insert or incomes_to_insert:
             # Atualiza o saldo da conta de destino com o efeito líquido do
             # que foi importado (receitas - despesas), arredondado.
             update_account_balance(user_id, account_id, round(net_balance_change, 2))
@@ -2459,11 +2381,11 @@ def health_check():
         db_status = 'disconnected'
 
     return jsonify({
-        'status': 'healthy',
+        'status': 'unhealthy' if db_status == 'disconnected' else 'healthy',
         'database': db_status,
-        'message': 'Servidor ativo',
+        'message': 'Banco indisponível' if db_status == 'disconnected' else 'Servidor ativo',
         'timestamp': datetime.now(timezone.utc).isoformat()
-    })
+    }), 503 if db_status == 'disconnected' else 200
 
 
 # =====================================================

@@ -1,0 +1,16 @@
+{
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "node build-frontend.cjs",
+  "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://projeto-financeiro-c8sb.onrender.com/api/:path*" },
+    { "source": "/health", "destination": "https://projeto-financeiro-c8sb.onrender.com/health" }
+  ],
+  "headers": [
+    {
+      "source": "/api/:path*",
+      "headers": [{ "key": "Cache-Control", "value": "private, no-store" }]
+    }
+  ]
+}

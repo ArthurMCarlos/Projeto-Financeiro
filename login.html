@@ -3,17 +3,19 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <link rel="icon" href="https://img.icons8.com/?size=100&id=aTrrRPCUiwd6&format=png&color=000000" type="image/png">
-    <title>Login - Organização Financeira</title>
+    <link rel="icon" href="./fluxy.svg">
+    <title>Login - Fluxy</title>
     <link rel="stylesheet" href="./style.css">
+    <link rel="stylesheet" href="./fluxy.css">
+    <script src="./icons.js"></script>
 </head>
 <body class="auth-page">
     <div class="auth-container">
         <div class="auth-card">
-            <h1>💰 Organização Financeira</h1>
+            <h1><span class="brand-mark" aria-hidden="true"></span>Fluxy</h1>
             <!-- Formulario de Login-->
             <div id="loginForm" class="auth-form">
-                <h2>Entrar</h2>
+                <h2>Acesse sua conta</h2>
                 <form onsubmit="login(event)" autocomplete="on">
                     <div class="form-group">
                         <label for="loginEmail">Email:</label>
@@ -63,7 +65,7 @@
                 </p>
             </div>
             <div class="theme-toggle">
-                <button id="themeToggle" class="btn-icon" title="Alternar tema">🌙</button>
+                <button id="themeToggle" class="btn-icon" title="Alternar tema" aria-label="Alternar tema"><svg aria-hidden="true" class="flux-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg></button>
             </div>
         </div>
     </div>
@@ -74,14 +76,14 @@
 
         const savedTheme = localStorage.getItem('theme') || 'light';
         body.setAttribute('data-theme', savedTheme);
-        themeToggle.textContent = savedTheme === 'dark' ? '☀️' : '🌙';
+        themeToggle.innerHTML = savedTheme === 'dark' ? fluxIcon('sun') : fluxIcon('moon');
 
         themeToggle.addEventListener('click', () => {
             const currentTheme = body.getAttribute('data-theme');
             const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
             body.setAttribute('data-theme', newTheme);
             localStorage.setItem('theme', newTheme);
-            themeToggle.textContent = newTheme === 'dark' ? '☀️' : '🌙';
+            themeToggle.innerHTML = newTheme === 'dark' ? fluxIcon('sun') : fluxIcon('moon');
         });
         // Auth functions
         function showRegister() {
