@@ -27,9 +27,13 @@ def classify(name, categories, learned):
     key = clean(name)
     if key in learned and learned[key] in categories.values():
         return learned[key]
+    if 'fatura' in key.split() and 'contas' in categories:
+        return categories['contas']
+    if 'mercado' in categories and re.search(r'\b(supermercado|hortifruti|atacadao|mercearia)\b', key):
+        return categories['mercado']
     rules = {
-        'alimentacao': r'ifood|i food|restaurante|padaria|supermercado|mercado',
-        'transporte': r'uber|posto|99|combustivel|metro|estacionamento',
+        'alimentacao': r'ifood|i food|restaurante|padaria|supermercado|lanchonete|lanche|pizzaria|hamburgueria|sorveteria|cafeteria|panificadora',
+        'transporte': r'uber|posto|99moto|99app|99taxi|99pop|onibus|combustivel|metro|estacionamento|riocard',
         'lazer': r'netflix|spotify|cinema|disney|streaming',
         'moradia': r'aluguel|energia|condominio|agua|internet',
         'educacao': r'curso|escola|faculdade|universidade',
@@ -40,6 +44,50 @@ def classify(name, categories, learned):
         if category in categories and re.search(r'\b(' + pattern + r')\b', key):
             return categories[category]
     return categories.get('outros', '')
+
+
+def expense_view(rows, accounts, categories):
+    """Keep bank entries in the account ledger, count matched bills once in reports."""
+    names = {str(a['_id']):clean(a['name']) for a in accounts}
+    cats = {clean(c['name']):str(c['_id']) for c in categories}
+    def issuer(text):
+        return next((s for s in ('nubank','picpay','mercado pago','itau')
+                     if s in text), None)
+    def bill_key(row, bank):
+        reason = clean(row.get('reason') or '')
+        if not row.get('date') or not row.get('expense'):
+            return None
+        if bank:
+            if 'fatura' not in reason.split():
+                return None
+            brand = issuer(reason) or issuer(names.get(str(row.get('account_id')), ''))
+        else:
+            if not {'cartao','fatura'}.intersection(reason.split()):
+                return None
+            brand = issuer(reason)
+        if brand:
+            return brand, row['date'], row['expense']
+
+    bills = defaultdict(list)
+    for row in rows:
+        key = bill_key(row, bool(row.get('bank_ref')))
+        if key:
+            bills[key].append(row)
+    visible, matched = [], []
+    for row in rows:
+        if row.get('bank_ref'):
+            group = bills.get(bill_key(row, True), [])
+            manual = [m for m in group if not m.get('bank_ref')]
+            if len(group) == 2 and len(manual) == 1:
+                matched.append(dict(day=row['date'], name=manual[0]['reason'], value=row['expense']))
+                continue
+            if row.get('category_id') == row.get('bank_category') and (
+                    not row.get('category_id') or row.get('category_id') == cats.get('outros')):
+                suggestion = classify(row['reason'], cats, {})
+                if suggestion:
+                    row = dict(row, category_id=suggestion)
+        visible.append(row)
+    return visible, matched
 
 
 def subscriptions(entries):
@@ -112,9 +160,12 @@ class Ledger:
 
     def status(self):
         active = [a for a in self.linked().values() if a.get('bank_active')]
+        visible, matched = expense_view(self.rows('transactions'), self.rows('accounts'),
+                                        self.rows('categories')) if active else ([], [])
         return dict(mode=self.mode, count=len(active),
+                    matched_bills=matched,
                     review=[item for a in active for item in a.get('bank_review', [])],
-                    recurring=subscriptions(self.rows('transactions')) if active else [],
+                    recurring=subscriptions(visible),
                     last=min((a.get('bank_sync') or '' for a in active), default=''))
 
     def catalog(self, client):

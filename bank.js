@@ -43,6 +43,10 @@ const bankPanel = (() => {
             ${state.count ? '<button class="btn-secondary" data-bank="sync">Sincronizar agora</button>' : ''}
             <button class="btn-primary" data-bank="preview">+ Conectar banco</button></div></div>
             ${feedback ? '<p role="status" class="bank-feedback">' + escapeHtml(feedback) + '</p>' : ''}
+            ${state.matched_bills?.length ? `<details class="bank-recurring"><summary>Faturas já registradas manualmente (${state.matched_bills.length})</summary>
+                <p>O extrato mantém o pagamento. Somente a despesa manual entra nos relatórios.</p>
+                <ul>${state.matched_bills.map(r => `<li><div><strong>${escapeHtml(r.name)}</strong>
+                <small>${escapeHtml(r.day)}</small></div><strong>${money(r.value)}</strong></li>`).join('')}</ul></details>` : ''}
             ${state.review?.length ? `<details class="bank-recurring"><summary>Possíveis duplicatas não importadas (${state.review.length})</summary>
                 <p>Confira os lançamentos manuais de mesmo valor em até dois dias. Para conciliar, ajuste a descrição e a data na conta correspondente e sincronize novamente.</p>
                 <ul>${state.review.map(r => `<li><div><strong>${escapeHtml(r.name)}</strong>

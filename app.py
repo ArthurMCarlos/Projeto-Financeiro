@@ -927,6 +927,8 @@ def get_transactions(current_user):
         transactions = [t for t in memory_storage['transactions'] if t['user_id'] == user_id]
         transactions.sort(key=lambda x: x.get('month', ''), reverse=True)
 
+    transactions, _ = bank_sync.expense_view(transactions, user_rows(user_id,'accounts'),
+                                             user_rows(user_id,'categories'))
     return jsonify({'transactions': serialize_doc(transactions)})
 
 @app.route('/api/transactions', methods=['POST'])
@@ -1710,7 +1712,9 @@ def goal_progress(user_id, goals):
     income = sum(r['amount'] for r in user_rows(user_id, 'incomes', month=month))
     expenses = 0
     by_category = {}
-    for row in user_rows(user_id, 'transactions', month=month):
+    visible, _ = bank_sync.expense_view(list(user_rows(user_id, 'transactions', month=month)),
+                                        user_rows(user_id,'accounts'), user_rows(user_id,'categories'))
+    for row in visible:
         income += row.get('income', 0)
         expense = row.get('expense', 0)
         expenses += expense
@@ -2088,6 +2092,7 @@ def export_data(current_user, format):
         transactions = [t for t in memory_storage['transactions'] if t['user_id'] == user_id]
         categories = [c for c in memory_storage['categories'] if c['user_id'] == user_id]
 
+    transactions, _ = bank_sync.expense_view(transactions, user_rows(user_id,'accounts'), categories)
     category_lookup = {str(c['_id']): c['name'] for c in categories}
 
     export_data = []
@@ -2098,7 +2103,8 @@ def export_data(current_user, format):
             'Motivo': t.get('reason', ''),
             'Valor Gasto (R$)': t.get('expense', 0),
             'Valor Atual (R$)': t.get('current_value', 0),
-            'Categoria': category_lookup.get(str(t.get('category_id')), 'Sem categoria'),
+            'Categoria': category_lookup.get(str(t.get('category_id')), 'Transferência' if
+                (t.get('reason') or '').startswith('Transferência:') else 'Sem categoria'),
             'Valor Recebido (R$)': t.get('income', 0)
         })
 

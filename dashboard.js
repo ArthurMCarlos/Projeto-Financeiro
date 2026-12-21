@@ -445,6 +445,7 @@ function initializeEventListeners() {
     document.getElementById('expenseForm').addEventListener('submit', saveExpense);
     document.getElementById('expenseMonthFilter').addEventListener('change', filterExpenses);
     document.getElementById('expenseCategoryFilter').addEventListener('change', filterExpenses);
+    document.getElementById('expenseOrigin')?.addEventListener('change', filterExpenses);
     document.getElementById('expenseAccountFilter').addEventListener('change', filterExpenses);
     document.getElementById('expenseSearchFilter').addEventListener('input', filterExpenses);
     document.getElementById('clearExpenseFilters').addEventListener('click', clearExpenseFilters);
@@ -1474,14 +1475,14 @@ function displayExpenses(filtered = transactions) {
     tbody.innerHTML = sorted.map(transaction => {
         const category = categories.find(c => c._id === transaction.category_id);
         const account = accounts.find(a => a._id === transaction.account_id);
-        const categoryName = category ? category.name : '-';
+        const categoryName = category ? category.name : (transaction.reason?.startsWith('Transferência:') ? 'Transferência' : 'Sem categoria');
         const accountName = account ? account.name : '-';
 
         return `
             <tr>
                 <td data-label="Mês">${formatMonth(transaction.month)}</td>
                 <td data-label="Data">${formatDate(transaction.date)}</td>
-                <td data-label="Motivo">${escapeHtml(transaction.reason)}</td>
+                <td data-label="Motivo">${escapeHtml(transaction.reason)}${transaction.bank_ref ? '<br><small>Meu Pluggy</small>' : ''}</td>
                 <td data-label="Valor">R$ ${formatCurrency(transaction.expense || 0)}</td>
                 <td data-label="Categoria">${escapeHtml(categoryName)}</td>
                 <td data-label="Conta">${escapeHtml(accountName)}</td>
@@ -1499,8 +1500,13 @@ function filterExpenses() {
     const categoryFilter = document.getElementById('expenseCategoryFilter').value;
     const accountFilter = document.getElementById('expenseAccountFilter').value;
     const searchFilter = document.getElementById('expenseSearchFilter').value.toLowerCase();
+    const origin = document.getElementById('expenseOrigin')?.value;
+    const defined = new Set(categories.filter(c => c.name.trim().toLowerCase() !== 'outros').map(c => c._id));
 
     let filtered = transactions.filter(transaction => {
+        if (origin === 'manual' && transaction.bank_ref) return false;
+        if (origin === 'bank' && !transaction.bank_ref) return false;
+        if (origin === 'review' && (!transaction.bank_ref || defined.has(transaction.category_id))) return false;
         const matchesMonth = !monthFilter || transaction.month === monthFilter;
         const matchesCategory = !categoryFilter || transaction.category_id === categoryFilter;
         const matchesAccount = !accountFilter || transaction.account_id === accountFilter;
@@ -1513,6 +1519,7 @@ function filterExpenses() {
 }
 
 function clearExpenseFilters() {
+    document.getElementById('expenseOrigin').value = '';
     document.getElementById('expenseMonthFilter').value = '';
     document.getElementById('expenseCategoryFilter').value = '';
     document.getElementById('expenseAccountFilter').value = '';
@@ -2682,7 +2689,7 @@ function updateCategoryPieChart() {
     const categoryData = {};
     monthExpenses.forEach(t => {
         const category = categories.find(c => c._id === t.category_id);
-        const categoryName = category ? category.name : 'Outros';
+        const categoryName = category ? category.name : (t.reason?.startsWith('Transferência:') ? 'Transferência' : 'Outros');
         categoryData[categoryName] = (categoryData[categoryName] || 0) + (t.expense || 0);
     });
 
@@ -2741,7 +2748,7 @@ function updateExpenseDistributionChart() {
     const categoryData = {};
     transactions.forEach(t => {
         const category = categories.find(c => c._id === t.category_id);
-        const categoryName = category ? category.name : 'Outros';
+        const categoryName = category ? category.name : (t.reason?.startsWith('Transferência:') ? 'Transferência' : 'Outros');
         categoryData[categoryName] = (categoryData[categoryName] || 0) + (t.expense || 0);
     });
 

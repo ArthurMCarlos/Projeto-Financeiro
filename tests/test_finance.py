@@ -300,6 +300,20 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(len(self.api('GET','bank')['review']),1)
         self.assertEqual(sum(t['expense']==54.90 for t in self.api('GET','transactions')['transactions']),1)
 
+    def test_bill_view_cross_account(self):
+        from bank_sync import expense_view
+        accounts = [dict(_id='n',name='Conta NuBank')]
+        cats = [dict(_id='o',name='Outros'),dict(_id='c',name='Contas')]
+        m = dict(reason='cartão nubank',account_id='i',date='2026-11-06',expense=123,category_id='c')
+        b = dict(m,reason='Pagamento de fatura',bank_ref='a',account_id='n',category_id='o',bank_category='o')
+        rows, matches = expense_view([b,m],accounts,cats)
+        self.assertEqual(rows,[m])
+        self.assertEqual(len(matches),1)
+        self.assertEqual(expense_view([b,m,m],accounts,cats)[1],[])
+        self.assertEqual(expense_view([b,dict(m,reason='cartao picpay')],accounts,cats)[1],[])
+        self.assertEqual(expense_view([b],accounts,cats)[0][0]['category_id'],'c')
+        self.assertEqual(b['category_id'],'o')
+
     def test_preview_read_only(self):
         with patch('bank_sync.mode_for',return_value='preview'), patch('bank_sync.Passport') as client:
             client.return_value.accounts.return_value = {str(i):dict(name='Banco',balance=1,type='corrente') for i in range(4)}
