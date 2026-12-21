@@ -29,6 +29,8 @@ def classify(name, categories, learned):
         return learned[key]
     if 'fatura' in key.split() and 'contas' in categories:
         return categories['contas']
+    if 'compras presentes' in categories and re.search(r'\b(gigante da colina bs|pix marketplace|shopar placa mae|sulacap armarinhos)\b', key):
+        return categories['compras presentes']
     if 'mercado' in categories and re.search(r'\b(supermercado|hortifruti|atacadao|mercearia)\b', key):
         return categories['mercado']
     rules = {
@@ -44,6 +46,10 @@ def classify(name, categories, learned):
     for category, pattern in rules.items():
         if category in categories and re.search(r'\b(' + pattern + r')\b', key):
             return categories[category]
+    if 'transferencia pix' in categories and key.startswith(('pix enviado ', 'pagamento com pix ', 'pagamento de pix qr code ')):
+        if key.startswith('pix enviado ') and digest(key[len('pix enviado '):]) == os.getenv('PLUGGY_HOLDER_SIGNATURE'):
+            return categories.get('outros', '')
+        return categories['transferencia pix']
     return categories.get('outros', '')
 
 
@@ -133,6 +139,13 @@ def subscriptions(entries):
     return result
 
 
+def reserve_name(title, incoming):
+    prefix = 'dinheiro retirado ' if incoming else 'dinheiro reservado '
+    key = clean(title)
+    if key in (prefix + 'economia', prefix + 'carro'):
+        return key[len(prefix):].capitalize()
+
+
 def transfer_view(uid, expenses, incomes, accounts, transfers=()):
     """Project paired bank legs without rewriting the ledger or changing balances."""
     holder = os.getenv('PLUGGY_HOLDER_SIGNATURE')
@@ -140,6 +153,9 @@ def transfer_view(uid, expenses, incomes, accounts, transfers=()):
         return expenses, incomes, list(transfers), []
     names = {str(a['_id']): a['name'] for a in accounts if a.get('bank_key')}
     groups = defaultdict(lambda: [[], []])
+    excluded = set()
+    history = list(transfers)
+    used = set()
     for side, rows, label, field, prefixes in (
         (0, expenses, 'reason', 'expense', ('pix enviado ', 'transferencia enviada pelo pix ')),
         (1, incomes, 'source', 'amount', ('pix recebido ', 'transferencia recebida '))):
@@ -147,11 +163,19 @@ def transfer_view(uid, expenses, incomes, accounts, transfers=()):
             if not row.get('bank_ref') or row.get('account_id') not in names or not row.get('date'):
                 continue
             title = clean(row.get(label) or '')
+            reserve = reserve_name(title, side)
+            if reserve and row.get(field, 0) > 0:
+                account = names[row['account_id']]
+                pocket = 'Reserva · ' + reserve
+                excluded.add(row['bank_ref'])
+                used.add(len(history))
+                history.append(dict(bank_pair=True, date=row['date'], amount=row[field],
+                                    from_account_name=pocket if side else account,
+                                    to_account_name=account if side else pocket,
+                                    description='Resgate de reserva' if side else 'Depósito em reserva'))
+                continue
             if any(title.startswith(p) and digest(title[len(p):]) == holder for p in prefixes) and row.get(field, 0) > 0:
                 groups[row['date'], row[field]][side].append(row)
-    excluded = set()
-    history = list(transfers)
-    used = set()
     pending = []
     confirmed = set(os.getenv('PLUGGY_CONFIRMED_LEGS','').split(','))
     for (day, amount), (outgoing, incoming) in groups.items():

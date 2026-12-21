@@ -331,6 +331,24 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(count(),2)
         self.assertEqual(self.balance(local),3850.50)
 
+    def test_reserves_and_pix_categories(self):
+        from bank_sync import transfer_view, classify, digest
+        with patch.dict(os.environ, PLUGGY_OWNER_ID='u', PLUGGY_HOLDER_SIGNATURE=digest('nome titular')):
+            accounts = [dict(_id='x', name='Banco', bank_key='x')]
+            out = dict(reason='Dinheiro reservado Carro',bank_ref='out',date='2026-03-01',expense=48,account_id='x')
+            inc = dict(source='Dinheiro retirado Economia',bank_ref='in',date='2026-04-01',amount=8,account_id='x')
+            manual = {k:v for k,v in out.items() if k!='bank_ref'}
+            e,i,h,p = transfer_view('u',[out,manual],[inc],accounts)
+            self.assertEqual((e,i,len(h),p),([manual],[],2,[]))
+            self.assertEqual(h[0]['from_account_name'],'Reserva · Economia')
+            self.assertEqual(h[1]['to_account_name'],'Reserva · Carro')
+            cats = {'transferencia pix':'p','compras presentes':'c','outros':'o','contas':'b'}
+            self.assertEqual(classify('Pix enviado Outra Pessoa',cats,{}),'p')
+            self.assertEqual(classify('Pix enviado Nome Titular',cats,{}),'o')
+            self.assertEqual(classify('Pagamento com Pix Light Servicos de El',cats,{}),'b')
+            self.assertEqual(classify('Pagamento de Pix QR Code Pix Marketplace',cats,{}),'c')
+            self.assertEqual(classify('Pagamento Shopar Placa Mãe',cats,{}),'c')
+
     def test_transfer_projection(self):
         from bank_sync import transfer_view, digest
         accounts = [dict(_id=k, name=k, bank_key=k) for k in ('x','y')]
