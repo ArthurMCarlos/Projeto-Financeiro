@@ -927,6 +927,7 @@ def get_transactions(current_user):
         transactions = [t for t in memory_storage['transactions'] if t['user_id'] == user_id]
         transactions.sort(key=lambda x: x.get('month', ''), reverse=True)
 
+    transactions, _, _, _ = transfer_projection(user_id, expenses=transactions)
     transactions, _ = bank_sync.expense_view(transactions, user_rows(user_id,'accounts'),
                                              user_rows(user_id,'categories'))
     return jsonify({'transactions': serialize_doc(transactions)})
@@ -1075,6 +1076,7 @@ def get_incomes(current_user):
         incomes = [i for i in memory_storage['incomes'] if i['user_id'] == user_id]
         incomes.sort(key=lambda x: x.get('month', ''), reverse=True)
 
+    _, incomes, _, _ = transfer_projection(user_id, incomes=incomes)
     return jsonify({'incomes': serialize_doc(incomes)})
 
 @app.route('/api/incomes', methods=['POST'])
@@ -1703,16 +1705,25 @@ def user_rows(user_id, collection, **filters):
     return (r for r in memory_storage[collection] if all(r.get(k) == v for k, v in query.items()))
 
 
+def transfer_projection(user_id, expenses=None, incomes=None, transfers=(), **filters):
+    if expenses is None:
+        expenses = list(user_rows(user_id, 'transactions', **filters))
+    if incomes is None:
+        incomes = list(user_rows(user_id, 'incomes', **filters))
+    return bank_sync.transfer_view(user_id, expenses, incomes, user_rows(user_id,'accounts'), transfers)
+
+
 def goal_progress(user_id, goals):
     """Calcula o mês corrente sem sobrescrever metas manuais ou encerradas."""
     active = [g for g in goals if g.get('automatic') and g.get('status') == 'ativa']
     if not active:
         return
     month = datetime.now(BUSINESS_TZ).strftime('%Y-%m')
-    income = sum(r['amount'] for r in user_rows(user_id, 'incomes', month=month))
+    rows, receipts, _, _ = transfer_projection(user_id, month=month)
+    income = sum(r['amount'] for r in receipts)
     expenses = 0
     by_category = {}
-    visible, _ = bank_sync.expense_view(list(user_rows(user_id, 'transactions', month=month)),
+    visible, _ = bank_sync.expense_view(rows,
                                         user_rows(user_id,'accounts'), user_rows(user_id,'categories'))
     for row in visible:
         income += row.get('income', 0)
@@ -1905,6 +1916,7 @@ def get_transfers(current_user):
         transfers = [t for t in memory_storage['transfers'] if t['user_id'] == user_id]
         transfers.sort(key=lambda x: x.get('created_at', datetime.min), reverse=True)
 
+    _, _, transfers, _ = transfer_projection(user_id, transfers=transfers)
     return jsonify({'transfers': serialize_doc(transfers)})
 
 
@@ -2092,6 +2104,7 @@ def export_data(current_user, format):
         transactions = [t for t in memory_storage['transactions'] if t['user_id'] == user_id]
         categories = [c for c in memory_storage['categories'] if c['user_id'] == user_id]
 
+    transactions, receipts, _, _ = transfer_projection(user_id, expenses=transactions)
     transactions, _ = bank_sync.expense_view(transactions, user_rows(user_id,'accounts'), categories)
     category_lookup = {str(c['_id']): c['name'] for c in categories}
 
@@ -2108,7 +2121,7 @@ def export_data(current_user, format):
             'Valor Recebido (R$)': t.get('income', 0)
         })
 
-    for item in user_rows(user_id, 'incomes'):
+    for item in receipts:
         export_data.append({
             'Data': item.get('date') or '',
             'Mês': item.get('month', ''),

@@ -3086,9 +3086,9 @@ async function openTransferHistoryModal() {
                 </div>
                 <div class="transfer-history-right">
                     <span class="transfer-amount">R$ ${formatCurrency(t.amount)}</span>
-                    <button onclick="deleteTransfer('${t._id}')" class="btn-danger" title="Estornar transferência" style="padding: 0.3rem 0.6rem; font-size: 0.75rem;">
+                    ${t.bank_pair || t.bank_ref ? '<small>Meu Pluggy</small>' : `<button onclick="deleteTransfer('${t._id}')" class="btn-danger" title="Estornar transferência" style="padding: 0.3rem 0.6rem; font-size: 0.75rem;">
                         ${fluxIcon('undo')} Estornar
-                    </button>
+                    </button>`}
                 </div>
             </div>
         `).join('');

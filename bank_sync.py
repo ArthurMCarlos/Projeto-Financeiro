@@ -110,6 +110,63 @@ def subscriptions(entries):
     return result
 
 
+def transfer_view(uid, expenses, incomes, accounts, transfers=()):
+    """Project paired bank legs without rewriting the ledger or changing balances."""
+    holder = os.getenv('PLUGGY_HOLDER_SIGNATURE')
+    if uid != os.getenv('PLUGGY_OWNER_ID') or not holder:
+        return expenses, incomes, list(transfers), []
+    names = {str(a['_id']): a['name'] for a in accounts if a.get('bank_key')}
+    groups = defaultdict(lambda: [[], []])
+    for side, rows, label, field, prefixes in (
+        (0, expenses, 'reason', 'expense', ('pix enviado ', 'transferencia enviada pelo pix ')),
+        (1, incomes, 'source', 'amount', ('pix recebido ', 'transferencia recebida '))):
+        for row in rows:
+            if not row.get('bank_ref') or row.get('account_id') not in names or not row.get('date'):
+                continue
+            title = clean(row.get(label) or '')
+            if any(title.startswith(p) and digest(title[len(p):]) == holder for p in prefixes) and row.get(field, 0) > 0:
+                groups[row['date'], row[field]][side].append(row)
+    excluded = set()
+    history = list(transfers)
+    used = set()
+    pending = []
+    confirmed = set(os.getenv('PLUGGY_CONFIRMED_LEGS','').split(','))
+    for (day, amount), (outgoing, incoming) in groups.items():
+        if len(outgoing) != 1 or len(incoming) != 1 or outgoing[0]['account_id'] == incoming[0]['account_id']:
+            for sign, legs in ((-1, outgoing), (1, incoming)):
+                if len(outgoing) + len(incoming) == 1 and digest(day, f'{sign*amount:.2f}') in confirmed and legs:
+                    leg = legs[0]
+                    excluded.add(leg['bank_ref'])
+                    account = names[leg['account_id']]
+                    history.append(dict(bank_pair=True, date=day, amount=amount,
+                                        from_account_name=account if outgoing else 'Origem não identificada',
+                                        to_account_name=account if incoming else 'Destino não identificado',
+                                        description='Transferência própria confirmada'))
+                    used.add(len(history)-1)
+                else:
+                    pending.extend(dict(day=day, value=sign*amount, account=names[r['account_id']]) for r in legs)
+            continue
+        debit, credit = outgoing[0], incoming[0]
+        src, dst = debit['account_id'], credit['account_id']
+        excluded.update((debit['bank_ref'], credit['bank_ref']))
+        matches = [i for i,t in enumerate(history) if i not in used
+                   and t.get('date') in (day, day[:7]) and t.get('amount') == amount
+                   and t.get('from_account_id') == src and t.get('to_account_id') == dst]
+        if len(matches) == 1:
+            idx = matches[0]
+            history[idx] = dict(history[idx], bank_pair=True, date=day)
+        else:
+            idx = len(history)
+            history.append(dict(bank_pair=True, date=day, amount=amount,
+                                from_account_id=src, to_account_id=dst, from_account_name=names[src],
+                                to_account_name=names[dst], description='Pix entre contas próprias'))
+        used.add(idx)
+    if used:
+        history.sort(key=lambda t:t.get('date') or '', reverse=True)
+    return ([r for r in expenses if r.get('bank_ref') not in excluded],
+            [r for r in incomes if r.get('bank_ref') not in excluded], history, pending)
+
+
 def split_transfers(rows):
     # Só parear titularidade confirmada e pares inequívocos.
     buckets = defaultdict(list)
@@ -160,9 +217,12 @@ class Ledger:
 
     def status(self):
         active = [a for a in self.linked().values() if a.get('bank_active')]
-        visible, matched = expense_view(self.rows('transactions'), self.rows('accounts'),
+        expenses, _, _, pending = transfer_view(self.uid, self.rows('transactions'),
+                                                self.rows('incomes'), self.rows('accounts')) if active else ([], [], [], [])
+        visible, matched = expense_view(expenses, self.rows('accounts'),
                                         self.rows('categories')) if active else ([], [])
         return dict(mode=self.mode, count=len(active),
+                    pending_transfers=pending,
                     matched_bills=matched,
                     review=[item for a in active for item in a.get('bank_review', [])],
                     recurring=subscriptions(visible),

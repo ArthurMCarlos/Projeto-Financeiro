@@ -300,6 +300,27 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(len(self.api('GET','bank')['review']),1)
         self.assertEqual(sum(t['expense']==54.90 for t in self.api('GET','transactions')['transactions']),1)
 
+    def test_transfer_projection(self):
+        from bank_sync import transfer_view, digest
+        accounts = [dict(_id=k, name=k, bank_key=k) for k in ('x','y')]
+        day = '2026-10-03'
+        out = dict(reason='Pix enviado Teste Silva',bank_ref='out',date=day,expense=42,account_id='x')
+        inc = dict(source='Transferência Recebida|Teste Silva',bank_ref='in',date=day,amount=42,account_id='y')
+        prior = dict(date=day[:7],amount=42,from_account_id='x',to_account_id='y')
+        with patch.dict(os.environ,PLUGGY_OWNER_ID='u',PLUGGY_HOLDER_SIGNATURE=digest('teste silva'),
+                        PLUGGY_CONFIRMED_LEGS=digest(day,'-42.00')):
+            for existing in ([],[prior]):
+                debit,credit,history,review = transfer_view('u',[out],[inc],accounts,existing)
+                self.assertEqual((debit,credit,len(history),review),([],[],1,[]))
+                self.assertTrue(history[0]['bank_pair'])
+            self.assertEqual(transfer_view('u',[out],[],accounts)[0],[])
+            self.assertEqual(transfer_view('u',[],[inc],accounts)[1],[inc])
+            self.assertEqual(transfer_view('u',[out,out],[inc],accounts)[2],[])
+            self.assertEqual(transfer_view('other',[out],[inc],accounts)[0],[out])
+            other = dict(out,reason='Pix enviado Outra Pessoa')
+            self.assertEqual(transfer_view('u',[other],[inc],accounts)[0],[other])
+            self.assertEqual(transfer_view('u',[out],[dict(inc,account_id='x')],accounts)[2],[])
+
     def test_bill_view_cross_account(self):
         from bank_sync import expense_view
         accounts = [dict(_id='n',name='Conta NuBank')]

@@ -43,6 +43,10 @@ const bankPanel = (() => {
             ${state.count ? '<button class="btn-secondary" data-bank="sync">Sincronizar agora</button>' : ''}
             <button class="btn-primary" data-bank="preview">+ Conectar banco</button></div></div>
             ${feedback ? '<p role="status" class="bank-feedback">' + escapeHtml(feedback) + '</p>' : ''}
+            ${state.pending_transfers?.length ? `<details class="bank-recurring"><summary>Transferências a verificar (${state.pending_transfers.length})</summary>
+                <p>Sem par confirmado. Estes valores continuam nos totais de receitas ou despesas.</p>
+                <ul>${state.pending_transfers.map(r => `<li><div><strong>${escapeHtml(r.account)}</strong>
+                <small>${escapeHtml(r.day)} · ${r.value > 0 ? 'Entrada' : 'Saída'}</small></div><strong>${money(Math.abs(r.value))}</strong></li>`).join('')}</ul></details>` : ''}
             ${state.matched_bills?.length ? `<details class="bank-recurring"><summary>Faturas já registradas manualmente (${state.matched_bills.length})</summary>
                 <p>O extrato mantém o pagamento. Somente a despesa manual entra nos relatórios.</p>
                 <ul>${state.matched_bills.map(r => `<li><div><strong>${escapeHtml(r.name)}</strong>
