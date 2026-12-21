@@ -226,3 +226,105 @@ class FinanceTests(unittest.TestCase):
         imported=[r for r in self.api('GET','incomes')['incomes'] if r['account_id']==b]
         self.assertEqual([r['source'] for r in imported],['Receita única','Receita única'])
         self.assertEqual(self.balance(b),145)
+
+    @patch.dict(os.environ, PLUGGY_MODE='demo', RENDER='', FLASK_ENV='testing')
+    def test_bank_incremental(self):
+        a,b = self.api('POST','bank',action='preview')['accounts']
+        first = self.api('POST','bank',action='connect',accounts={a['key']:''})
+        self.assertEqual(first['unpaired'],1)
+        second = self.api('POST','bank',action='connect',accounts={b['key']:''})
+        self.assertEqual((second['unpaired'],second['transfers']),(0,1))
+        self.assertEqual(len(self.api('GET','incomes')['incomes']),1)
+        self.assertEqual(len(self.api('GET','transactions')['transactions']),8)
+        self.assertFalse(any(self.api('POST','bank',action='sync').values()))
+
+    @patch.dict(os.environ, PLUGGY_MODE='demo', RENDER='', FLASK_ENV='testing')
+    def test_bank_sync(self):
+        with patch('pluggy_client.build_opener', side_effect=AssertionError('Rede bloqueada')):
+            options = self.api('POST','bank',action='preview')['accounts']
+            self.assertEqual(len(options),2)
+            selected = {a['key']:'' for a in options}
+            result = self.api('POST','bank',action='connect',accounts=selected)
+            self.assertEqual((result['imported'],result['transfers']),(9,1))
+            again = self.api('POST','bank',action='sync')
+            self.assertFalse(any(again.values()))
+            self.api('POST','accounts/recalculate')
+            balances = sorted(a['balance'] for a in self.api('GET','accounts')['accounts'] if a.get('bank_active'))
+            self.assertEqual(balances,[1400,3850.5])
+            self.assertEqual(len(self.api('GET','incomes')['incomes']),1)
+            self.assertEqual(len(self.api('GET','transactions')['transactions']),8)
+            self.assertEqual(len(self.api('GET','transfers')['transfers']),1)
+            state = self.api('GET','bank')
+            self.assertEqual({r['name']:r['fixed'] for r in state['recurring']},
+                             {'Netflix':True,'Energia elétrica':False})
+            for key in selected:
+                self.api('POST','bank',action='disconnect',key=key)
+            self.assertEqual(self.api('GET','bank')['count'],0)
+            self.assertEqual(self.client.post('/api/bank',json={'action':'sync'}).status_code,409)
+            self.assertFalse(any(self.api('POST','bank',action='connect',accounts=selected).values()))
+
+    @patch.dict(os.environ, PLUGGY_MODE='demo', RENDER='', FLASK_ENV='testing')
+    def test_bank_match_and_learn(self):
+        from pluggy_client import Demo
+        local = self.account(100)
+        today = datetime.now(app.BUSINESS_TZ).date().isoformat()
+        categories = {c['name']:c['_id'] for c in self.api('GET','categories')['categories']}
+        self.api('POST','transactions',account_id=local,month=today[:7],date=today,
+                 reason='IFOOD',expense=54.90,category_id=categories['Alimentação'])
+        first = self.api('POST','bank',action='preview')['accounts'][0]['key']
+        res = self.api('POST','bank',action='connect',accounts={first:local})
+        self.assertEqual(res['reconciled'],1)
+        self.assertEqual(self.balance(local),3850.50)
+        ride = next(t for t in self.api('GET','transactions')['transactions'] if t['reason']=='Uber')
+        self.assertEqual(ride['category_id'],categories['Transporte'])
+        self.api('PUT','transactions/'+ride['_id'],category_id=categories['Lazer'])
+        with patch.object(Demo,'transactions',return_value=[
+                dict(key='ride2',day=today,value=-35,name='Uber'),
+                dict(key='ride',day=today,value=-25,name='Uber')]):
+            result=self.api('POST','bank',action='sync')
+            self.assertEqual((result['imported'],result['updated']),(1,1))
+        rides = [r for r in self.api('GET','transactions')['transactions'] if r['reason']=='Uber']
+        self.assertEqual(sorted(r['expense'] for r in rides),[25,35])
+        self.assertTrue(all(r['category_id']==categories['Lazer'] for r in rides))
+
+    def test_preview_read_only(self):
+        with patch('bank_sync.mode_for',return_value='preview'), patch('bank_sync.Passport') as client:
+            client.return_value.accounts.return_value = {str(i):dict(name='Banco',balance=1,type='corrente') for i in range(4)}
+            self.assertEqual(len(self.api('POST','bank',action='preview')['accounts']),4)
+            for action in ('sync','connect','disconnect'):
+                self.assertEqual(self.client.post('/api/bank',json={'action':action}).status_code,403)
+            client.return_value.transactions.assert_not_called()
+
+    def test_bank_access(self):
+        with patch.dict(os.environ,PLUGGY_MODE='live',PLUGGY_OWNER_ID='different'):
+            with patch('bank_sync.Passport',side_effect=AssertionError('Acesso indevido')):
+                self.assertEqual(self.api('GET','bank')['mode'],'off')
+                self.assertEqual(self.client.post('/api/bank',json={'action':'preview'}).status_code,403)
+                self.assertEqual(app.app.test_client().get('/api/bank').status_code,401)
+
+    @patch.dict(os.environ, PLUGGY_MODE='demo', RENDER='', FLASK_ENV='testing')
+    def test_bank_failure(self):
+        from pluggy_client import Demo, BankError
+        selected = {r['key']:'' for r in self.api('POST','bank',action='preview')['accounts']}
+        with patch.object(Demo,'transactions',side_effect=[[],BankError('indisponível')]):
+            self.assertEqual(self.client.post('/api/bank',json={'action':'connect','accounts':selected}).status_code,409)
+        self.assertEqual(self.api('GET','bank')['count'],0)
+        self.assertEqual(len(self.api('GET','accounts')['accounts']),1)
+
+    def test_passport_adapter(self):
+        from pluggy_client import Passport
+        row = dict(id='abc',accountId='x',status='POSTED',currencyCode='BRL',type='DEBIT',
+                   date='2026-12-01T01:00:00Z',amount=45,description='Café')
+        pages = [{'apiKey':'test'}, {'status':'UPDATED','connector':{'name':'Demo'}},
+                 {'results':[dict(id='x',type='BANK',currencyCode='BRL',balance=23),
+                             dict(id='y',type='CREDIT',currencyCode='BRL',balance=100)]},
+                 {'results':[row],'next':'?after=abc'},
+                 {'results':[dict(row,status='PENDING'),dict(row,id='def',type='CREDIT')],'next':None}]
+        with patch.dict(os.environ,PLUGGY_CLIENT_ID='fake',PLUGGY_CLIENT_SECRET='fake',PLUGGY_ITEM_IDS='demo'):
+            with patch.object(Passport,'request',side_effect=pages) as mock:
+                provider=Passport()
+                self.assertEqual(list(provider.accounts()),['x'])
+                tx=provider.transactions('x',date(2026,12,2))
+                self.assertEqual([t['value'] for t in tx],[-45,45])
+                self.assertEqual(tx[0]['day'],'2026-11-30')
+                mock.assert_called_with('/v2/transactions?after=abc')

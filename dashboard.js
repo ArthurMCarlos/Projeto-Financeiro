@@ -517,6 +517,7 @@ function navigateToPage(page) {
 
     // Load page-specific data
     if (page === 'categories') displayCategories();
+    if (page === 'accounts') bankPanel.load();
     if (page === 'goals') loadGoals();
 
     // Scroll page content to top on navigation
@@ -2026,6 +2027,7 @@ function displayAccounts() {
                     <h4>${escapeHtml(account.name)}</h4>
                     <span class="account-type">${escapeHtml(typeLabels[account.type] || account.type)}</span>
                 </div>
+                ${bankPanel.badge(account)}
                 <div class="account-balance ${account.balance < 0 ? 'negative' : ''} ${isCreditCard ? 'credit-card-balance' : ''}">
                     ${isCreditCard ? 'Disponível: ' : ''}R$ ${formatCurrency(account.balance || 0)}
                 </div>

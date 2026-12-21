@@ -429,6 +429,8 @@
                             <button id="addAccountBtn" class="btn-primary">+ Nova conta</button>
                         </div>
                     </div>
+                    <section id="bankPanel" hidden aria-label="Meu Pluggy"></section>
+                    <dialog id="bankDialog" aria-labelledby="bankTitle"></dialog>
                     <details class="account-help">
                         <summary>Como funcionam os saldos e limites?</summary>
                         <p>Receitas aumentam o saldo e despesas o reduzem automaticamente. Se houver divergências, use “Recalcular saldos”.</p>
@@ -799,6 +801,7 @@
         </div>
     </div>
 
+    <script src="./bank.js"></script>
     <script src="./dashboard.js"></script>
     <script src="./goals.js"></script>
 </body>

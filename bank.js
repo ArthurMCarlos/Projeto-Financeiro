@@ -1,0 +1,144 @@
+// Meu Pluggy: apenas dados do Fluxy e referências opacas chegam ao navegador.
+const bankPanel = (() => {
+    const panel = document.getElementById('bankPanel');
+    const dialog = document.getElementById('bankDialog');
+    let state = { mode: 'off' };
+    let busy = false;
+    let feedback = '';
+
+    const post = (action, fields = {}) => apiCall('/api/bank', {
+        method: 'POST', body: JSON.stringify({action, ...fields})
+    });
+    const money = value => 'R$ ' + formatCurrency(value);
+    const when = iso => new Date(iso).toLocaleString('pt-BR', {dateStyle:'short', timeStyle:'short'});
+    const demo = () => state.mode === 'demo';
+
+    function badge(account) {
+        if (!account.bank_key) return '<small class="bank-caption">Manual</small>';
+        const source = account.bank_mode === 'demo' ? 'Simulação' : 'Meu Pluggy';
+        if (!account.bank_active || state.mode !== account.bank_mode) {
+            return '<small class="bank-caption">' + source + ' · Sem sincronização</small>';
+        }
+        return `<div class="bank-caption">${fluxIcon('check')} ${source} · Conectada
+            <button type="button" data-unlink="${escapeHtml(account.bank_key)}">Desconectar</button></div>`;
+    }
+
+    function render() {
+        panel.hidden = state.mode === 'off';
+        if (panel.hidden) return;
+        const info = state.mode === 'preview' ? 'Somente consulta de saldos. Importação desativada.' : state.count ? (state.count === 1 ? '1 conta conectada' : state.count + ' contas conectadas')
+            : 'Traga saldos e lançamentos dos últimos 90 dias';
+        const recurring = (state.recurring || []).map(row => {
+            const account = accounts.find(a => a._id === row.account);
+            return `<li>${fluxIcon(row.fixed ? 'calendar' : 'trend')}
+                <div><strong>${escapeHtml(row.name)}</strong>
+                <small>${row.fixed ? 'Possível assinatura' : 'Gasto recorrente'} · ${escapeHtml(account?.name)}</small></div>
+                <strong>${money(row.amount)}</strong></li>`;
+        }).join('');
+        panel.innerHTML = `<div class="bank-strip">
+            <div class="bank-brand"><span>${fluxIcon('card')}</span><div><h3>Meu Pluggy
+            ${demo() ? '<small>Simulação</small>' : ''}</h3>
+            <p>${info}${state.last ? ' · Atualizado em ' + when(state.last) : ''}</p></div></div>
+            <div class="bank-buttons">
+            ${state.count ? '<button class="btn-secondary" data-bank="sync">Sincronizar agora</button>' : ''}
+            <button class="btn-primary" data-bank="preview">+ Conectar banco</button></div></div>
+            ${feedback ? '<p role="status" class="bank-feedback">' + escapeHtml(feedback) + '</p>' : ''}
+            ${recurring ? '<details class="bank-recurring" open><summary>Assinaturas e recorrências (' + state.recurring.length +
+                ')</summary><p>Estimativas com base em três cobranças mensais. Valores da última cobrança.</p><ul>' +
+                recurring + '</ul></details>' : ''}`;
+    }
+
+    async function load() {
+        try {
+            state = await apiCall('/api/bank') || {mode:'off'};
+            render();
+            displayAccounts();
+        } catch (error) {
+            if (state.mode !== 'off') showNotification(error.message, 'error');
+        }
+    }
+
+    function preview(rows) {
+        const options = accounts.filter(a => !a.bank_key && ['corrente','poupanca'].includes(a.type))
+            .map(a => `<option value="${escapeHtml(a._id)}">Vincular a ${escapeHtml(a.name)}</option>`).join('');
+        const list = rows.filter(r => !r.active).map(row => `
+            <div class="bank-option">
+                <label><input type="checkbox" value="${escapeHtml(row.key)}">
+                    <strong>${escapeHtml(row.name)}</strong> <span>${money(row.balance)}</span></label>
+                ${row.linked ? '<small>Reconectar à conta anterior</small>' :
+                    '<select class="input" aria-label="Conta de destino" disabled><option value="">Criar conta no Fluxy</option>' + options + '</select>'}
+            </div>`).join('');
+        if (state.mode === 'preview') {
+            dialog.innerHTML = `<h2 id="bankTitle">Contas disponíveis</h2>
+                <p>Somente leitura. Nenhum lançamento será importado.</p>
+                ${rows.map(row => `<div class="bank-option"><strong>${escapeHtml(row.name)}</strong> <span>${money(row.balance)}</span></div>`).join('') || '<p>Nenhuma conta bancária em reais disponível.</p>'}
+                <div class="bank-buttons"><button class="btn-secondary" data-bank="cancel">Fechar</button></div>`;
+            dialog.showModal();
+            return;
+        }
+        dialog.innerHTML = `<h2 id="bankTitle">Conectar banco</h2>
+            <p>${demo() ? 'Simulação local com valores fictícios. Nenhum banco real será consultado.' :
+                'Somente leitura. Gerencie as autorizações no <a href="https://meu.pluggy.ai/" target="_blank" rel="noopener noreferrer">Meu Pluggy</a>.'}</p>
+            ${list || '<p>Nenhuma outra conta bancária em reais disponível.</p>'}
+            ${list ? '<p>O saldo do banco substituirá o saldo local a cada sincronização. Lançamentos iguais serão conciliados. Confira possíveis diferenças de descrição ou data.</p>' : ''}
+            ${!demo() && list ? '<p>O servidor consultará os dados disponíveis a cada seis horas enquanto estiver ativo.</p>' : ''}
+            <p role="alert"></p>
+            <div class="bank-buttons"><button class="btn-secondary" data-bank="cancel">Cancelar</button>
+            ${list ? '<button class="btn-primary" data-bank="connect" disabled>Conectar e importar</button>' : ''}</div>`;
+        dialog.showModal();
+    }
+
+    dialog.addEventListener('change', () => {
+        dialog.querySelectorAll('.bank-option').forEach(el => {
+            const select = el.querySelector('select');
+            if (select) select.disabled = !el.querySelector('input').checked;
+        });
+        dialog.querySelector('[data-bank="connect"]').disabled = !dialog.querySelector('input:checked');
+    });
+
+    async function run(button, action, payload) {
+        if (busy) return;
+        busy = true;
+        const label = button.textContent;
+        button.disabled = true;
+        button.textContent = 'Aguarde…';
+        try {
+            const data = await post(action, payload);
+            if (action === 'preview') return preview(data.accounts);
+            if (dialog.open) dialog.close();
+            feedback = action === 'disconnect' ? 'Sincronização interrompida. O histórico foi mantido.' :
+                `Importados: ${data.imported} · Conciliados: ${data.reconciled} · Atualizados: ${data.updated} · Transferências próprias: ${data.transfers}` +
+                (data.unpaired ? ` · Movimentações próprias sem par: ${data.unpaired} (fora das receitas e despesas)` : '');
+            await loadAllData();
+            await load();
+        } catch (error) {
+            if (dialog.open) dialog.querySelector('[role=alert]').textContent = error.message;
+            else showNotification(error.message, 'error');
+        } finally {
+            busy = false;
+            button.disabled = false;
+            button.textContent = label;
+        }
+    }
+
+    document.getElementById('accounts-page').addEventListener('click', event => {
+        const button = event.target.closest('[data-bank],[data-unlink]');
+        if (!button || busy) return;
+        if (button.dataset.unlink) {
+            if (confirm('Parar de sincronizar esta conta? O histórico será mantido. Para revogar o consentimento, use o Meu Pluggy ou o app do banco.')) {
+                run(button, 'disconnect', {key:button.dataset.unlink});
+            }
+            return;
+        }
+        const action = button.dataset.bank;
+        if (action === 'cancel') return dialog.close();
+        const selected = {};
+        if (action === 'connect') {
+            dialog.querySelectorAll('input:checked').forEach(input => {
+                selected[input.value] = input.closest('.bank-option').querySelector('select')?.value || '';
+            });
+        }
+        run(button, action, {accounts:selected});
+    });
+    return {load, badge};
+})();

@@ -1,0 +1,342 @@
+"""Conciliação pessoal. Credenciais e identificadores externos ficam no servidor."""
+import hashlib
+import os
+import re
+import threading
+import unicodedata
+from collections import defaultdict
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+
+from flask import request, jsonify
+from pymongo.errors import DuplicateKeyError
+
+from pluggy_client import BankError, Demo, Passport, TZ, money
+
+
+def digest(*parts):
+    return hashlib.sha256('|'.join(parts).encode()).hexdigest()
+
+
+def clean(name):
+    text = unicodedata.normalize('NFKD', name).encode('ascii', 'ignore').decode().lower()
+    return ' '.join(re.findall('[a-z0-9]+', text))
+
+
+def classify(name, categories, learned):
+    key = clean(name)
+    if key in learned and learned[key] in categories.values():
+        return learned[key]
+    rules = {
+        'alimentacao': r'ifood|i food|restaurante|padaria|supermercado|mercado',
+        'transporte': r'uber|posto|99|combustivel|metro|estacionamento',
+        'lazer': r'netflix|spotify|cinema|disney|streaming',
+        'moradia': r'aluguel|energia|condominio|agua|internet',
+        'educacao': r'curso|escola|faculdade|universidade',
+        'saude': r'farmacia|drogasil|hospital|clinica',
+        'roupas': r'renner|vestuario|roupas'
+    }
+    for category, pattern in rules.items():
+        if category in categories and re.search(r'\b(' + pattern + r')\b', key):
+            return categories[category]
+    return categories.get('outros', '')
+
+
+def subscriptions(entries):
+    groups = defaultdict(dict)
+    for row in entries:
+        if row.get('bank_ref') and row.get('expense', 0) > 0:
+            key = (row['account_id'], clean(row['reason']))
+            groups[key].setdefault(row['month'], []).append(row)
+    result = []
+    for (account, _), months in groups.items():
+        history = [months[m][0] for m in sorted(months) if len(months[m]) == 1][-3:]
+        if len(history) < 3:
+            continue
+        dates = [datetime.fromisoformat(t['date']) for t in history]
+        if not all(24 <= (b-a).days <= 38 for a,b in zip(dates, dates[1:])):
+            continue
+        amounts = [t['expense'] for t in history]
+        result.append(dict(account=account, name=history[-1]['reason'], amount=amounts[-1],
+                           fixed=max(amounts)-min(amounts) <= 0.01))
+    return result
+
+
+def split_transfers(rows):
+    # Só parear titularidade confirmada e pares inequívocos.
+    buckets = defaultdict(list)
+    for row in rows:
+        if row.get('own'):
+            buckets[(row['day'], abs(row['value']))].append(row)
+    paired = set()
+    transfers = []
+    for group in buckets.values():
+        if len(group) != 2:
+            continue
+        a,b = sorted(group, key=lambda t: t['value'])
+        if a['value'] < 0 < b['value'] and a['account'] != b['account']:
+            transfers.append((a,b))
+            paired.update((a['ref'], b['ref']))
+    return transfers, [r for r in rows if r['ref'] not in paired]
+
+
+class Ledger:
+    def __init__(self, backend, uid, mode):
+        self.b = backend
+        self.uid = uid
+        self.mode = mode
+        self.db = backend.db_manager.db
+
+    def rows(self, name):
+        return list(self.b.user_rows(self.uid, name))
+
+    def save(self, name, row, values):
+        if row is None:
+            row = dict(user_id=self.uid, created_at=datetime.now(timezone.utc), **values)
+            if self.db is None:
+                row['_id'] = self.b.get_next_id()
+                self.b.memory_storage[name].append(row)
+            else:
+                self.db[name].insert_one(row)
+        else:
+            if self.db is not None:
+                result = self.db[name].update_one({'user_id': self.uid, '_id':row['_id']}, {'$set':values})
+                if not result.matched_count:
+                    raise BankError('Dados alterados. Atualize a página e tente novamente.')
+            row.update(values)
+        return row
+
+    def linked(self):
+        return {a['bank_key']:a for a in self.rows('accounts')
+                if a.get('bank_mode') == self.mode and a.get('bank_key')}
+
+    def status(self):
+        active = [a for a in self.linked().values() if a.get('bank_active')]
+        return dict(mode=self.mode, count=len(active),
+                    recurring=subscriptions(self.rows('transactions')) if active else [],
+                    last=min((a.get('bank_sync') or '' for a in active), default=''))
+
+    def catalog(self, client):
+        return {digest(self.mode, key):dict(meta, remote=key) for key,meta in client.accounts().items()}
+
+    def preview(self, client):
+        known = self.linked()
+        return [dict(key=k, name=m['name'], balance=m['balance'], active=bool(known.get(k,{}).get('bank_active')),
+                     linked=str(known[k]['_id']) if k in known else None)
+                for k,m in self.catalog(client).items()]
+
+    def sync(self, client, selections=None):
+        known = self.linked()
+        active = {k:str(a['_id']) for k,a in known.items() if a.get('bank_active')}
+        if selections is None and not active:
+            raise BankError('Conecte uma conta antes de sincronizar.')
+        catalog = self.catalog(client)
+        manual = {str(a['_id']):a for a in self.rows('accounts')
+                  if not a.get('bank_key') and a['type'] in ('corrente','poupanca')}
+        if selections is not None:
+            if not isinstance(selections, dict) or not selections:
+                raise BankError('Selecione ao menos uma conta.')
+            for key, local in selections.items():
+                if key in known:
+                    local = str(known[key]['_id'])
+                elif not isinstance(local, str) or (local and (local not in manual or local in active.values())):
+                    raise BankError('Selecione uma conta local diferente para cada conexão.')
+                active[key] = local
+        if not active.keys() <= catalog.keys():
+            raise BankError('Uma conexão ficou indisponível. Confira a autorização no Meu Pluggy.')
+        # Ler todas as páginas antes de modificar o histórico local.
+        today = datetime.now(TZ).date()
+        rows = {}
+        for key in active:
+            for entry in client.transactions(catalog[key]['remote'], today):
+                ref = digest(key, entry['key'])
+                rows[ref] = dict(entry, account=key, ref=ref)
+        accounts = {}
+        for key, local in active.items():
+            meta = catalog[key]
+            account = known.get(key) or manual.get(local)
+            fields = dict(bank_key=key, bank_mode=self.mode, bank_active=True)
+            if account is None:
+                fields.update(name=meta['name'], type=meta['type'], balance=meta['balance'])
+            accounts[key] = self.save('accounts', account, fields)
+        totals = dict(imported=0, reconciled=0, transfers=0, updated=0, unpaired=0)
+        categories = {clean(c['name']):str(c['_id']) for c in self.rows('categories')}
+        history = {n:self.rows(n) for n in ('transactions','incomes','transfers')}
+        indexed = {r['bank_ref']:r for group in history.values() for r in group if r.get('bank_ref')}
+        learned = {}
+        for r in sorted(history['transactions'], key=lambda t:str(t.get('updated_at') or '')):
+            if r.get('bank_ref') and r.get('bank_category') != r.get('category_id'):
+                learned[clean(r['reason'])] = r.get('category_id')
+        pairs, singles = split_transfers(list(rows.values()))
+        for debit, credit in pairs:
+            src,dst = accounts[debit['account']], accounts[credit['account']]
+            ref = digest(debit['ref'], credit['ref'])
+            if ref in indexed:
+                continue
+            if debit['ref'] in indexed or credit['ref'] in indexed:
+                singles.extend((debit,credit))
+                continue
+            fields = dict(from_account_id=str(src['_id']), to_account_id=str(dst['_id']),
+                          amount=credit['value'], date=credit['day'])
+            match = next((r for r in history['transfers'] if not r.get('bank_ref')
+                          and all(r.get(k)==v for k,v in fields.items())),None)
+            if match is None:
+                fields.update(description='Transferência entre contas', from_account_name=src['name'],
+                              to_account_name=dst['name'])
+            self.save('transfers', match, dict(fields, bank_ref=ref,
+                      bank_legs=[debit['ref'],credit['ref']]))
+            totals['transfers'] += 1
+        legs = {leg for r in history['transfers'] for leg in r.get('bank_legs', [])}
+        for row in singles:
+            ref = row['ref']
+            if ref in legs:
+                continue
+            if row.get('own'):
+                totals['unpaired'] += 1
+                continue
+            income = row['value'] > 0
+            table, label, amount = ('incomes','source','amount') if income else ('transactions','reason','expense')
+            account_id = str(accounts[row['account']]['_id'])
+            value = abs(row['value'])
+            doc = indexed.get(ref)
+            if doc:
+                if doc.get('account_id') == account_id and amount in doc and (
+                        doc[amount] != value or doc['date'] != row['day']):
+                    self.save(table, doc, {amount:value, 'date':row['day'], 'month':row['day'][:7]})
+                    totals['updated'] += 1
+                continue
+            match = next((r for r in history[table] if not r.get('bank_ref') and
+                          r.get('account_id') == account_id and r.get('date') == row['day']
+                          and r.get(amount) == value and clean(r.get(label,'') or '') == clean(row['name'])),None)
+            fields = {'bank_ref':ref}
+            if match is None:
+                fields.update({label:row['name'], amount:value, 'account_id':account_id,
+                               'date':row['day'], 'month':row['day'][:7]})
+                if not income:
+                    fields.update(income=0, current_value=0,
+                                  category_id=classify(row['name'], categories, learned))
+            if not income:
+                fields['bank_category'] = (match or fields).get('category_id')
+            self.save(table, match, fields)
+            totals['reconciled' if match else 'imported'] += 1
+        now = datetime.now(timezone.utc).isoformat()
+        for key,acc in accounts.items():
+            balance = catalog[key]['balance']
+            activity = self.b.account_activity(self.uid, str(acc['_id']))
+            self.save('accounts', acc, dict(balance=balance, initial_balance=money(balance-activity), bank_sync=now))
+        return totals
+
+
+_mutex = threading.Lock()
+
+
+@contextmanager
+def exclusive(ledger):
+    message = 'Já existe uma sincronização em andamento.'
+    if ledger.db is None:
+        if not _mutex.acquire(blocking=False):
+            raise BankError(message)
+        try:
+            yield
+        finally:
+            _mutex.release()
+        return
+    locks = ledger.db.bank_sync_locks
+    token = ledger.b.get_next_id()
+    now = datetime.now(timezone.utc)
+    try:
+        locks.update_one({'_id': ledger.uid, 'until': {'$lt':now}},
+                         {'$set':{'until':now+timedelta(minutes=10),'token':token}}, upsert=True)
+    except DuplicateKeyError:
+        raise BankError(message) from None
+    try:
+        yield
+    finally:
+        locks.delete_one({'_id':ledger.uid,'token':token})
+
+
+def mode_for(b, uid):
+    mode = os.getenv('PLUGGY_MODE','off')
+    if mode == 'demo' and not os.getenv('RENDER') and os.getenv('FLASK_ENV') != 'production':
+        return 'demo'
+    if (mode in ('preview','live') and uid and uid == os.getenv('PLUGGY_OWNER_ID') and b.db_manager.db is not None
+            and os.getenv('SECRET_KEY') and os.getenv('MONGODB_URI')):
+        return mode
+    return 'off'
+
+
+def install(b):
+    app = b.app
+
+    def validate_accounts():
+        uid = os.getenv('PLUGGY_OWNER_ID')
+        try:
+            if mode_for(b, uid) != 'preview' or not b.users_collection.find_one(
+                    {'_id': b.safe_object_id(uid)}, {'_id': 1}):
+                print('FluxyCheck: owner or database unavailable', flush=True)
+                return
+            client = Passport()
+            accounts = client.accounts()
+            print(f'FluxyCheck: items={len(client.items)} bank_brl={len(accounts)}', flush=True)
+        except BankError as exc:
+            print(f'FluxyCheck: {exc}', flush=True)
+        except Exception:
+            print('FluxyCheck: invalid response or configuration', flush=True)
+
+    if os.getenv('PLUGGY_MODE') == 'preview' and not app.testing:
+        b._scheduler.add_job(validate_accounts, 'date', id='pluggy_preview')
+
+    @app.route('/api/bank', methods=['GET','POST'])
+    @b.token_required
+    def bank(user):
+        uid = str(user['_id'])
+        mode = mode_for(b, uid)
+        if mode == 'off':
+            return jsonify(mode='off') if request.method == 'GET' else (jsonify(message='Integração indisponível.'),403)
+        ledger = Ledger(b, uid, mode)
+        if request.method == 'GET':
+            return jsonify(ledger.status())
+        payload = request.get_json(silent=True) or {}
+        action = payload.get('action')
+        if mode == 'preview':
+            if action != 'preview':
+                return jsonify(message='Importação desativada durante a validação.'),403
+            try:
+                return jsonify(accounts=ledger.preview(Passport()))
+            except BankError as exc:
+                return jsonify(message=str(exc)),409
+        try:
+            with exclusive(ledger):
+                if action == 'disconnect':
+                    for key, account in ledger.linked().items():
+                        if key == payload.get('key'):
+                            ledger.save('accounts', account, {'bank_active':False})
+                            return jsonify(disconnected=True)
+                    return jsonify(message='Conta não encontrada.'),404
+                if action not in ('preview','connect','sync'):
+                    return jsonify(message='Ação inválida.'),400
+                client = Demo() if mode == 'demo' else Passport()
+                if action == 'preview':
+                    return jsonify(accounts=ledger.preview(client))
+                return jsonify(ledger.sync(client, payload.get('accounts', {}) if action=='connect' else None))
+        except BankError as exc:
+            return jsonify(message=str(exc)), 409
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return jsonify(message='Resposta bancária inválida. Verifique a conexão.'),502
+
+    def scheduled():
+        uid = os.getenv('PLUGGY_OWNER_ID')
+        if not uid or mode_for(b, uid) != 'live':
+            return
+        ledger = Ledger(b, uid, 'live')
+        try:
+            with exclusive(ledger):
+                active = [a for a in ledger.linked().values() if a.get('bank_active')]
+                cutoff = (datetime.now(timezone.utc)-timedelta(hours=6)).isoformat()
+                if active and min(a.get('bank_sync','') for a in active) < cutoff:
+                    ledger.sync(Passport())
+        except Exception:
+            app.logger.warning('Sincronização bancária não concluída. Confira a conexão manualmente.')
+
+    b._scheduler.add_job(scheduled, 'interval', minutes=30, id='pluggy_read', max_instances=1)
+

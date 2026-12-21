@@ -11,6 +11,8 @@ from pymongo import MongoClient
 from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError, AutoReconnect
 from bson import ObjectId
 import os
+import sys
+import bank_sync
 import calendar
 import pytz
 from datetime import datetime, timedelta, timezone
@@ -36,7 +38,6 @@ app = Flask(__name__)
 # SECRET_KEY obrigatória — falha ruidosa em produção se não configurada
 _secret_key = os.environ.get('SECRET_KEY')
 if not _secret_key:
-    import sys
     if os.environ.get('FLASK_ENV') == 'production' or os.environ.get('RENDER'):
         raise RuntimeError(
             "SECRET_KEY não configurada! "
@@ -2476,6 +2477,7 @@ _scheduler.add_job(
     id='reset_credit_cards_daily',
     replace_existing=True
 )
+bank_sync.install(sys.modules[__name__])
 _scheduler.start()
 print("✅ Scheduler de reset de cartões iniciado (roda todo dia às 00:05)")
 
