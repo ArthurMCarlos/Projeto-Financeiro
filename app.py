@@ -1719,13 +1719,15 @@ def goal_progress(user_id, goals):
     if not active:
         return
     month = datetime.now(BUSINESS_TZ).strftime('%Y-%m')
-    rows, receipts, _, _ = transfer_projection(user_id, month=month)
-    income = sum(r['amount'] for r in receipts)
+    rows, receipts, _, _ = transfer_projection(user_id)
+    income = sum(r['amount'] for r in receipts if r.get('month') == month)
     expenses = 0
     by_category = {}
     visible, _ = bank_sync.expense_view(rows,
                                         user_rows(user_id,'accounts'), user_rows(user_id,'categories'))
     for row in visible:
+        if row.get('month') != month:
+            continue
         income += row.get('income', 0)
         expense = row.get('expense', 0)
         expenses += expense

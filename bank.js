@@ -43,6 +43,13 @@ const bankPanel = (() => {
             ${state.count ? '<button class="btn-secondary" data-bank="sync">Sincronizar agora</button>' : ''}
             <button class="btn-primary" data-bank="preview">+ Conectar banco</button></div></div>
             ${feedback ? '<p role="status" class="bank-feedback">' + escapeHtml(feedback) + '</p>' : ''}
+            ${state.pairs?.length ? `<details class="bank-recurring" id="bankMatches"><summary>Comparar com despesas manuais (${state.pairs.length} pares)</summary>
+                <p>Mesmo valor em até sete dias. Vincule apenas se for a mesma compra. O relatório mantém a despesa manual e o extrato original fica preservado.</p>
+                <ul>${state.pairs.map((r,i) => `<li><div><strong>${money(r.value)} · ${escapeHtml(r.label)}</strong>
+                <small>Manual · ${escapeHtml(r.recorded)} · ${escapeHtml(r.target)}</small>
+                <small>${escapeHtml(r.title)} · ${escapeHtml(r.day)} · ${escapeHtml(r.source)}</small>
+                <button class="btn-secondary btn-sm" data-bank="match" data-index="${i}">${r.linked ? 'Desfazer vínculo' : 'Vincular despesa'}</button>
+                </div></li>`).join('')}</ul></details>` : ''}
             ${state.pending_transfers?.length ? `<details class="bank-recurring"><summary>Transferências a verificar (${state.pending_transfers.length})</summary>
                 <p>Sem par confirmado. Estes valores continuam nos totais de receitas ou despesas.</p>
                 <ul>${state.pending_transfers.map(r => `<li><div><strong>${escapeHtml(r.account)}</strong>
@@ -139,11 +146,16 @@ const bankPanel = (() => {
             const data = await post(action, payload);
             if (action === 'preview') return preview(data.accounts);
             if (dialog.open) dialog.close();
-            feedback = action === 'disconnect' ? 'Sincronização interrompida. O histórico foi mantido.' :
+            feedback = action === 'match' ? (data.linked ? 'Despesa vinculada. Somente o registro manual entra nos totais.' : 'Vínculo desfeito.') :
+                action === 'disconnect' ? 'Sincronização interrompida. O histórico foi mantido.' :
                 `Importados: ${data.imported} · Conciliados: ${data.reconciled} · Atualizados: ${data.updated} · Transferências próprias: ${data.transfers}` +
                 (data.unpaired ? ` · Movimentações próprias sem par: ${data.unpaired} (fora das receitas e despesas)` : '');
             await loadAllData();
             await load();
+            if (action === 'match') {
+                const details = panel.querySelector('#bankMatches');
+                if (details) details.open = true;
+            }
         } catch (error) {
             if (dialog.open) dialog.querySelector('[role=alert]').textContent = error.message;
             else showNotification(error.message, 'error');
@@ -164,6 +176,10 @@ const bankPanel = (() => {
             return;
         }
         const action = button.dataset.bank;
+        if (action === 'match') {
+            const pair = state.pairs[Number(button.dataset.index)];
+            return run(button, action, {bank:pair.bank, manual:pair.linked ? null : pair.manual});
+        }
         if (action === 'cancel') return dialog.close();
         const selected = {};
         if (action === 'connect' || action === 'draft') {

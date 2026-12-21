@@ -32,18 +32,37 @@ def classify(name, categories, learned):
     if 'mercado' in categories and re.search(r'\b(supermercado|hortifruti|atacadao|mercearia)\b', key):
         return categories['mercado']
     rules = {
-        'alimentacao': r'ifood|i food|restaurante|padaria|supermercado|lanchonete|lanche|pizzaria|hamburgueria|sorveteria|cafeteria|panificadora',
-        'transporte': r'uber|posto|99moto|99app|99taxi|99pop|onibus|combustivel|metro|estacionamento|riocard',
+        'contas': r'light servicos de el\w*|igua rio de janeiro',
+        'alimentacao': r'kfc|burger king|saborcastelo|ifood|i food|restaurante|padaria|supermercado|lanchonete|lanche|pizzaria|hamburgueria|sorveteria|cafeteria|panificadora',
+        'transporte': r'cbd bilhete digit\w*|uber|posto|99moto|99app|99taxi|99pop|onibus|combustivel|metro|estacionamento|riocard',
         'lazer': r'netflix|spotify|cinema|disney|streaming',
         'moradia': r'aluguel|energia|condominio|agua|internet',
         'educacao': r'curso|escola|faculdade|universidade',
-        'saude': r'farmacia|drogasil|hospital|clinica',
-        'roupas': r'renner|vestuario|roupas'
+        'saude': r'farmacia|drogasil|drogasmil|drogarias pacheco|hospital|clinica',
+        'roupas': r'cinq comercio de rou\w*|renner|vestuario|roupas'
     }
     for category, pattern in rules.items():
         if category in categories and re.search(r'\b(' + pattern + r')\b', key):
             return categories[category]
     return categories.get('outros', '')
+
+
+def manual_pairs(rows):
+    """Only propose equal amounts. A user's decision is needed to combine entries."""
+    manual = defaultdict(list)
+    for r in rows:
+        if not r.get('bank_ref') and r.get('expense') and r.get('date'):
+            manual[r['expense']].append(r)
+    for b in rows:
+        if not b.get('bank_ref') or not b.get('date'):
+            continue
+        for m in manual.get(b.get('expense'), []):
+            try:
+                gap = abs((datetime.fromisoformat(b['date'][:10]) - datetime.fromisoformat(m['date'][:10])).days)
+            except (TypeError, ValueError):
+                continue
+            if gap <= 7 and b.get('_id') and m.get('_id'):
+                yield b, m
 
 
 def expense_view(rows, accounts, categories):
@@ -74,8 +93,12 @@ def expense_view(rows, accounts, categories):
         if key:
             bills[key].append(row)
     visible, matched = [], []
+    resolved = {str(b['_id']) for b,m in manual_pairs(rows)
+                if b.get('manual_match') == str(m['_id'])}
     for row in rows:
         if row.get('bank_ref'):
+            if str(row.get('_id')) in resolved:
+                continue
             group = bills.get(bill_key(row, True), [])
             manual = [m for m in group if not m.get('bank_ref')]
             if len(group) == 2 and len(manual) == 1:
@@ -215,13 +238,33 @@ class Ledger:
         return {a['bank_key']:a for a in self.rows('accounts')
                 if a.get('bank_mode') == self.mode and a.get('bank_key')}
 
+    def link_manual(self, bank_id, manual_id):
+        rows = self.rows('transactions')
+        bank = next((b for b in rows if str(b['_id']) == bank_id and b.get('bank_ref')), None)
+        if not bank or (manual_id and not any(b is bank and str(m['_id']) == manual_id
+                                              for b,m in manual_pairs(rows))):
+            raise BankError('Par indisponível. Atualize a página.')
+        if manual_id and any(r.get('manual_match') == manual_id for r in rows):
+            raise BankError('O lançamento manual já está vinculado.')
+        self.save('transactions', bank, dict(manual_match=manual_id))
+        return dict(linked=bool(manual_id))
+
     def status(self):
         active = [a for a in self.linked().values() if a.get('bank_active')]
         expenses, _, _, pending = transfer_view(self.uid, self.rows('transactions'),
                                                 self.rows('incomes'), self.rows('accounts')) if active else ([], [], [], [])
         visible, matched = expense_view(expenses, self.rows('accounts'),
                                         self.rows('categories')) if active else ([], [])
+        names = {str(a['_id']):a['name'] for a in self.rows('accounts')} if active else {}
+        shown = {r.get('bank_ref') for r in visible}
+        pairs = [dict(bank=str(b['_id']), manual=str(m['_id']), value=b['expense'],
+                      title=b['reason'], label=m['reason'], day=b['date'], recorded=m['date'],
+                      source=names.get(b.get('account_id'),''), target=names.get(m.get('account_id'),''),
+                      linked=b.get('manual_match') == str(m['_id']))
+                 for b,m in manual_pairs(expenses)
+                 if b['bank_ref'] in shown or b.get('manual_match') == str(m['_id'])]
         return dict(mode=self.mode, count=len(active),
+                    pairs=pairs,
                     pending_transfers=pending,
                     matched_bills=matched,
                     review=[item for a in active for item in a.get('bank_review', [])],
@@ -430,6 +473,8 @@ def install(b):
                 return jsonify(message=str(exc)),409
         try:
             with exclusive(ledger):
+                if action == 'match':
+                    return jsonify(ledger.link_manual(payload.get('bank'), payload.get('manual') or None))
                 if action == 'disconnect':
                     for key, account in ledger.linked().items():
                         if key == payload.get('key'):

@@ -300,6 +300,37 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(len(self.api('GET','bank')['review']),1)
         self.assertEqual(sum(t['expense']==54.90 for t in self.api('GET','transactions')['transactions']),1)
 
+    def test_merchant_categories(self):
+        from bank_sync import classify
+        cats = {k:k for k in ('alimentacao','saude','contas','transporte','roupas','outros')}
+        for name,category in [('KFC Barra','alimentacao'),('Mp*saborcastelo','alimentacao'),
+                              ('Burger King','alimentacao'),('Drogasmil','saude'),
+                              ('Drogarias Pacheco','saude'),('LIGHT SERVICOS DE ELETRICIDADE','contas'),
+                              ('IGUA RIO DE JANEIRO','contas'),('CBD BILHETE DIGITAL','transporte'),
+                              ('Cinq Comercio De Rou','roupas'),('Pix Marketplace','outros')]:
+            self.assertEqual(classify(name,cats,{}),category)
+
+    @patch.dict(os.environ, PLUGGY_MODE='demo', RENDER='', FLASK_ENV='testing')
+    def test_manual_pair_undo(self):
+        from datetime import timedelta
+        local = self.account(100)
+        day = (datetime.now(app.BUSINESS_TZ).date()-timedelta(days=3)).isoformat()
+        cat = self.api('GET','categories')['categories'][0]['_id']
+        self.api('POST','transactions',account_id=local,month=day[:7],date=day,
+                 reason='Lanche',expense=54.90,category_id=cat)
+        first = self.api('POST','bank',action='preview')['accounts'][0]['key']
+        self.api('POST','bank',action='connect',accounts={first:local})
+        pair = self.api('GET','bank')['pairs'][0]
+        count = lambda: sum(t['expense']==54.90 for t in self.api('GET','transactions')['transactions'])
+        self.assertEqual(count(),2)
+        self.api('POST','bank',action='match',bank=pair['bank'],manual=pair['manual'])
+        self.api('POST','bank',action='sync')
+        self.assertEqual(count(),1)
+        self.assertTrue(self.api('GET','bank')['pairs'][0]['linked'])
+        self.api('POST','bank',action='match',bank=pair['bank'],manual=None)
+        self.assertEqual(count(),2)
+        self.assertEqual(self.balance(local),3850.50)
+
     def test_transfer_projection(self):
         from bank_sync import transfer_view, digest
         accounts = [dict(_id=k, name=k, bank_key=k) for k in ('x','y')]
