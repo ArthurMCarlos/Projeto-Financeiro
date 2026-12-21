@@ -117,7 +117,8 @@ class Ledger:
                     last=min((a.get('bank_sync') or '' for a in active), default=''))
 
     def catalog(self, client):
-        return {digest(self.mode, key):dict(meta, remote=key) for key,meta in client.accounts().items()}
+        namespace = 'live' if self.mode == 'preview' else self.mode
+        return {digest(namespace, key):dict(meta, remote=key) for key,meta in client.accounts().items()}
 
     def preview(self, client):
         known = self.linked()

@@ -58,6 +58,7 @@ const bankPanel = (() => {
         }
     }
 
+    const draftKey = () => 'fluxy.bankPlan.' + JSON.parse(localStorage.getItem('user')).id;
     function preview(rows) {
         const options = accounts.filter(a => !a.bank_key && ['corrente','poupanca'].includes(a.type))
             .map(a => `<option value="${escapeHtml(a._id)}">Vincular a ${escapeHtml(a.name)}</option>`).join('');
@@ -69,14 +70,14 @@ const bankPanel = (() => {
                     '<select class="input" aria-label="Conta de destino" disabled><option value="">Criar conta no Fluxy</option>' + options + '</select>'}
             </div>`).join('');
         if (state.mode === 'preview') {
-            dialog.innerHTML = `<h2 id="bankTitle">Contas disponíveis</h2>
-                <p>Somente leitura. Nenhum lançamento será importado.</p>
-                ${rows.map(row => `<div class="bank-option"><strong>${escapeHtml(row.name)}</strong> <span>${money(row.balance)}</span></div>`).join('') || '<p>Nenhuma conta bancária em reais disponível.</p>'}
-                <div class="bank-buttons"><button class="btn-secondary" data-bank="cancel">Fechar</button></div>`;
-            dialog.showModal();
-            return;
-        }
-        dialog.innerHTML = `<h2 id="bankTitle">Conectar banco</h2>
+            dialog.innerHTML = `<h2 id="bankTitle">Preparar vínculos</h2>
+                <p>Marque uma conta para escolher uma conta corrente ou poupança do Fluxy. Cartões e investimentos ficam separados.</p>
+                ${list || '<p>Nenhuma conta disponível.</p>'}
+                <p>O rascunho fica neste navegador. Nenhum saldo será alterado e nenhum lançamento será importado.</p>
+                <p role="alert"></p>
+                <div class="bank-buttons"><button class="btn-secondary" data-bank="cancel">Cancelar</button>
+                <button class="btn-primary" data-bank="draft">Salvar rascunho</button></div>`;
+        } else dialog.innerHTML = `<h2 id="bankTitle">Conectar banco</h2>
             <p>${demo() ? 'Simulação local com valores fictícios. Nenhum banco real será consultado.' :
                 'Somente leitura. Gerencie as autorizações no <a href="https://meu.pluggy.ai/" target="_blank" rel="noopener noreferrer">Meu Pluggy</a>.'}</p>
             ${list || '<p>Nenhuma outra conta bancária em reais disponível.</p>'}
@@ -85,16 +86,36 @@ const bankPanel = (() => {
             <p role="alert"></p>
             <div class="bank-buttons"><button class="btn-secondary" data-bank="cancel">Cancelar</button>
             ${list ? '<button class="btn-primary" data-bank="connect" disabled>Conectar e importar</button>' : ''}</div>`;
+        if (!demo()) {
+            let draft = {};
+            try { draft = JSON.parse(localStorage.getItem(draftKey())) || {}; } catch {}
+            for (const input of dialog.querySelectorAll('input')) {
+                const select = input.closest('.bank-option').querySelector('select');
+                if (!select || !Object.hasOwn(draft, input.value)) continue;
+                const id = draft[input.value];
+                if (![...select.options].some(o => o.value === id)) continue;
+                input.checked = true;
+                select.value = id;
+            }
+        }
+        updateSelection();
         dialog.showModal();
     }
 
-    dialog.addEventListener('change', () => {
+    function updateSelection() {
+        const ids = [];
         dialog.querySelectorAll('.bank-option').forEach(el => {
             const select = el.querySelector('select');
-            if (select) select.disabled = !el.querySelector('input').checked;
+            if (!select) return;
+            select.disabled = !el.querySelector('input').checked;
+            if (!select.disabled && select.value) ids.push(select.value);
         });
-        dialog.querySelector('[data-bank="connect"]').disabled = !dialog.querySelector('input:checked');
-    });
+        const duplicate = new Set(ids).size !== ids.length;
+        dialog.querySelector('[role=alert]').textContent = duplicate ? 'Escolha uma conta do Fluxy diferente para cada banco.' : '';
+        const submit = dialog.querySelector('[data-bank="connect"],[data-bank="draft"]');
+        if (submit) submit.disabled = duplicate || (submit.dataset.bank === 'connect' && !dialog.querySelector('input:checked'));
+    }
+    dialog.addEventListener('change', updateSelection);
 
     async function run(button, action, payload) {
         if (busy) return;
@@ -133,10 +154,17 @@ const bankPanel = (() => {
         const action = button.dataset.bank;
         if (action === 'cancel') return dialog.close();
         const selected = {};
-        if (action === 'connect') {
+        if (action === 'connect' || action === 'draft') {
             dialog.querySelectorAll('input:checked').forEach(input => {
                 selected[input.value] = input.closest('.bank-option').querySelector('select')?.value || '';
             });
+        }
+        if (action === 'draft') {
+            try { localStorage.setItem(draftKey(), JSON.stringify(selected)); }
+            catch { dialog.querySelector('[role=alert]').textContent = 'Não foi possível salvar neste navegador.'; return; }
+            dialog.close();
+            showNotification('Rascunho salvo neste navegador. Nenhuma conta foi alterada.', 'success');
+            return;
         }
         run(button, action, {accounts:selected});
     });

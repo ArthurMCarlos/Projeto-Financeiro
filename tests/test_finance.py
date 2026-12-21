@@ -290,7 +290,10 @@ class FinanceTests(unittest.TestCase):
     def test_preview_read_only(self):
         with patch('bank_sync.mode_for',return_value='preview'), patch('bank_sync.Passport') as client:
             client.return_value.accounts.return_value = {str(i):dict(name='Banco',balance=1,type='corrente') for i in range(4)}
-            self.assertEqual(len(self.api('POST','bank',action='preview')['accounts']),4)
+            rows = self.api('POST','bank',action='preview')['accounts']
+            self.assertEqual(len(rows),4)
+            with patch('bank_sync.mode_for',return_value='live'):
+                self.assertEqual(rows, self.api('POST','bank',action='preview')['accounts'])
             for action in ('sync','connect','disconnect'):
                 self.assertEqual(self.client.post('/api/bank',json={'action':action}).status_code,403)
             client.return_value.transactions.assert_not_called()
