@@ -458,10 +458,6 @@ def mode_for(b, uid):
 def install(b):
     app = b.app
 
-    if not app.testing and os.getenv('PLUGGY_MODE') == 'live':
-        import card_probe
-        b._scheduler.add_job(card_probe.once, 'date', id='card_inventory', misfire_grace_time=120)
-
     def validate_accounts():
         uid = os.getenv('PLUGGY_OWNER_ID')
         try:
