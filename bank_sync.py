@@ -458,6 +458,58 @@ def mode_for(b, uid):
 def install(b):
     app = b.app
 
+    def card_check():
+        import time
+        import card_review
+        uid = os.getenv('PLUGGY_OWNER_ID')
+        if time.time() > 1797879120 or mode_for(b, uid) != 'live':
+            return
+        try:
+            os.mkdir('/tmp/fluxy-cards-review-1797876822', 0o700)
+        except FileExistsError:
+            return
+        step = 'owner'
+        try:
+            if not b.users_collection.find_one({'_id': b.safe_object_id(uid)}, {'_id':1}):
+                return
+            ledger = Ledger(b, uid, 'live')
+            step = 'catalog'
+            client = Passport()
+            cards = card_review.catalog(client)
+            step = 'links'
+            linked = {}
+            with exclusive(ledger):
+                accounts = ledger.rows('accounts')
+                for bank in ('nubank', 'picpay'):
+                    key = digest('live', cards[bank])
+                    matches = [a for a in accounts if a.get('type') == 'cartao'
+                               and card_review.issuer(a.get('name')) == bank]
+                    if len(matches) != 1 or any(a.get('card_preview_key') == key and a not in matches for a in accounts):
+                        print('CardReview', bank, 'ambiguous', flush=True)
+                        continue
+                    account = matches[0]
+                    query = dict(user_id=uid, _id=account['_id'], type='cartao', name=account['name'],
+                                 bank_key=None, card_preview_key={'$in':[None,key]})
+                    ledger.db.accounts.update_one(query, {'$set':{'card_preview_key':key}})
+                    if ledger.db.accounts.find_one(dict(query, card_preview_key=key), {'_id':1}):
+                        linked[bank] = str(account['_id'])
+                        print('CardReview', bank, 'linked', flush=True)
+                    else:
+                        print('CardReview', bank, 'conflict', flush=True)
+            step = 'review'
+            expenses = ledger.rows('transactions')
+            for bank, remote in cards.items():
+                try:
+                    totals = card_review.preview(client, remote, expenses, linked.get(bank))
+                    print('CardReview', bank, 'stats', totals, flush=True)
+                except Exception as exc:
+                    print('CardReview', bank, 'failed', type(exc).__name__, flush=True)
+        except Exception as exc:
+            print('CardReview failed', step, type(exc).__name__, flush=True)
+
+    if not app.testing and os.getenv('PLUGGY_MODE') == 'live':
+        b._scheduler.add_job(card_check, 'date', id='card_review', misfire_grace_time=120)
+
     def validate_accounts():
         uid = os.getenv('PLUGGY_OWNER_ID')
         try:

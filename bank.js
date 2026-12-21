@@ -14,6 +14,9 @@ const bankPanel = (() => {
     const demo = () => state.mode === 'demo';
 
     function badge(account) {
+        if (account.type === 'cartao' && account.card_preview_key) {
+            return '<small class="bank-caption">Meu Pluggy · Vinculado sem sincronização</small>';
+        }
         if (!account.bank_key) return '<small class="bank-caption">Manual</small>';
         const source = account.bank_mode === 'demo' ? 'Simulação' : 'Meu Pluggy';
         if (!account.bank_active || state.mode !== account.bank_mode) {
