@@ -2455,6 +2455,8 @@ def create_indexes():
 
         # Reset de cartão — busca por data
         db.credit_card_resets.create_index([('user_id', 1), ('reset_date', -1)])
+        db.card_reviews.create_index([('user_id', 1), ('match', 1)], unique=True,
+                                     partialFilterExpression={'decision': 'duplicate'})
 
         print('✅ Índices MongoDB criados/verificados com sucesso')
     except Exception as e:
@@ -2499,6 +2501,8 @@ _scheduler.add_job(
     replace_existing=True
 )
 bank_sync.install(sys.modules[__name__])
+import card_review
+card_review.install(sys.modules[__name__])
 _scheduler.start()
 print("✅ Scheduler de reset de cartões iniciado (roda todo dia às 00:05)")
 

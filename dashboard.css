@@ -203,19 +203,16 @@ h1, h2, h3, h4, h5, h6,
 .nav-text { font-size: .9rem; overflow: hidden; text-overflow: ellipsis; }
 
 .sidebar-footer { padding: .9rem 1rem; border-top: 1px solid var(--border); display: flex; gap: .5rem; align-items: center; }
-.sidebar-footer #logoutBtn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: .4rem; }
 .logout-icon { width: 15px; height: 15px; flex-shrink: 0; }
 
 /* ---- Desktop: recolher para ícones ---- */
 @media (min-width: 1024px) {
     #app.sidebar-collapsed .brand-text,
     #app.sidebar-collapsed .nav-group-label,
-    #app.sidebar-collapsed .nav-text,
-    #app.sidebar-collapsed .logout-text { display: none; }
+    #app.sidebar-collapsed .nav-text { display: none; }
     #app.sidebar-collapsed .sidebar-brand { justify-content: center; flex: none; }
     #app.sidebar-collapsed .sidebar-collapse-btn { display: none; }
     #app.sidebar-collapsed .sidebar-expand-btn { display: inline-flex; }
-    #app.sidebar-collapsed .sidebar-footer #logoutBtn { width: 40px; height: 40px; padding: 0; flex: none; }
 }
 
 /* =====================================================
@@ -353,6 +350,7 @@ h1, h2, h3, h4, h5, h6,
     -webkit-tap-highlight-color: transparent;
 }
 .bottom-nav-item .bn-icon { font-size: 1.35rem; line-height: 1; }
+.bottom-nav-item .bn-icon svg { display:block; width:20px; height:20px; }
 .bottom-nav-item span { white-space: nowrap; overflow: hidden; max-width: 100%; text-overflow: ellipsis; }
 .bottom-nav-item.active { color: var(--accent); }
 .bottom-nav-item:hover  { color: var(--text-primary); }

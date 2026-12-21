@@ -1,0 +1,69 @@
+#cardCenter{
+ margin:auto;width:min(1080px,96vw);max-width:none;max-height:94dvh;padding:clamp(14px,2vw,26px);
+ background:var(--bg-card);color:var(--text-primary);border:1px solid var(--border);
+ border-radius:24px;box-shadow:var(--shadow-lg);font-size:.89rem;line-height:1.45;overscroll-behavior:contain
+}
+#cardCenter::backdrop{background:#05080b88;backdrop-filter:blur(6px)}
+body:has(#cardCenter[open]){overflow:hidden}
+#cardCenter :is(header,footer,.cc-intro,.cc-filters,.cc-actions,#ccTabs,.cc-row,li){display:flex;align-items:center;gap:9px}
+#cardCenter :is(header,footer,.cc-intro,.cc-row,li){justify-content:space-between}
+#cardCenter header small{font-weight:650;letter-spacing:.12em;font-size:.67rem}
+#cardCenter h2{font-size:clamp(1.12rem,2.3vw,1.65rem);line-height:1.2;margin-top:5px}
+#cardCenter :is(p,small){color:var(--text-secondary);display:block;margin:4px 0;font-size:.8rem}
+#cardCenter button{cursor:pointer;font:inherit;white-space:normal}
+#cardCenter button:disabled{opacity:.6;cursor:wait}
+#cardCenter .btn-icon{font-size:1.45rem;flex-shrink:0}
+#cardCenter :is(.btn-primary,.btn-secondary){font-size:.81rem;padding:8px 14px;min-height:38px}
+#cardCenter .cc-intro{margin:10px 0 16px}
+#cardCenter .cc-filters{flex-wrap:wrap}
+#cardCenter :is(select,input[type=search]){padding:10px 13px;font:inherit;min-height:43px;width:100%;max-width:100%}
+#cardCenter .cc-filters :is(select,input[type=search]){flex:1 1 200px;min-width:0}
+#cardCenter label{font-size:.83rem;display:block;margin:10px 0}
+#cardCenter input:is([type=radio],[type=checkbox]){accent-color:var(--accent);width:17px;height:17px;vertical-align:middle;flex:none}
+#ccTabs{margin:14px 0;overflow:auto;padding:4px;scrollbar-width:thin}
+#ccTabs button{flex:none;padding:8px 13px;border-radius:24px;border:none;background:var(--bg-secondary);color:var(--text-secondary)}
+#ccTabs b{font-size:.76rem;margin-left:4px}
+#ccTabs button[aria-pressed=true]{background:var(--accent);color:var(--inverse)}
+.cc-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:14px}
+#ccList,#ccDetail{height:clamp(280px,51dvh,610px);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+#ccList{padding-right:6px}
+#cardCenter .cc-row{width:100%;border:1px solid transparent;border-bottom-color:var(--border);padding:12px;text-align:left;background:transparent;color:inherit}
+#cardCenter .cc-row:hover{background:var(--bg-hover)}
+#cardCenter .cc-row[aria-pressed=true]{background:var(--accent-tint);border-color:var(--border-strong);border-radius:15px}
+.cc-row span:first-child,#ccDetail{overflow-wrap:anywhere}
+.cc-row span:last-child{text-align:right;flex:none}
+#cardCenter .cc-ok{color:var(--success)}
+#cardCenter :is(.cc-warn,[role=alert]){color:var(--danger)}
+#ccDetail{background:var(--bg-secondary);border:1px solid var(--border);border-radius:19px;padding:18px}
+#ccDetail h3{margin-top:8px;font-size:1.05rem}
+#ccDetail .cc-value{font-size:1.55rem;font-weight:600;letter-spacing:-.04em}
+#ccDetail :is(details,h4,.cc-actions){margin-top:15px}
+@media(min-width:761px){
+ #ccDetail{display:flex;flex-direction:column;padding:0}
+ #ccDetail>p{padding:16px}
+ #ccDetail .cc-body{padding:14px 18px;overflow:auto;scrollbar-width:thin;flex:1}
+ #cardCenter .cc-actions{border-top:1px solid var(--border);margin:0;padding:10px 14px;gap:6px}
+ #cardCenter .cc-actions button{padding:7px 10px}
+ #ccDetail h4{margin-top:8px}
+}
+#ccDetail summary{cursor:pointer;font-weight:600}
+#ccDetail li{padding:6px 0;border-top:1px solid var(--border)}
+#cardCenter .cc-match{background:var(--bg-card);display:flex;align-items:center;gap:10px;border:1px solid var(--border);padding:10px;border-radius:14px;cursor:pointer}
+#cardCenter .cc-match:has(:checked){border-color:var(--border-strong)}
+#cardCenter #ccCategory{background:var(--bg-card);margin-top:5px}
+#cardCenter :is(.cc-actions,footer){flex-wrap:wrap}
+#cardCenter footer{padding-top:13px;font-size:.82rem;font-weight:550}
+#ccNotice{color:var(--info)}
+@media(max-width:760px){
+ #cardCenter{border-radius:18px;width:96vw}
+ .cc-grid{grid-template-columns:minmax(0,1fr)}
+ #ccList{height:auto;max-height:29dvh;padding:0}
+ #ccDetail{height:auto;padding:14px}
+ #cardCenter .cc-row{padding:9px;font-size:.8rem}
+ #cardCenter .cc-filters{gap:5px}
+ #cardCenter .cc-filters label{margin:5px 0}
+ #cardCenter #ccTabs{margin:6px 0;flex-wrap:wrap;gap:5px}
+ #ccTabs button{padding:7px 10px;font-size:.78rem}
+ #cardCenter footer{position:sticky;bottom:-14px;background:var(--bg-card);padding:9px 0;border-top:1px solid var(--border)}
+ #cardCenter .cc-filters :is(select,input[type=search]){font-size:1rem}
+}

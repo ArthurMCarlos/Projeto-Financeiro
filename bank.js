@@ -43,6 +43,7 @@ const bankPanel = (() => {
             ${demo() ? '<small>Simulação</small>' : ''}</h3>
             <p>${info}${state.last ? ' · Atualizado em ' + when(state.last) : ''}</p></div></div>
             <div class="bank-buttons">
+            ${state.mode === 'live' ? '<button type="button" class="btn-secondary" data-bank="cards">' + fluxIcon('card') + ' Conciliar cartões</button>' : ''}
             ${state.count ? '<button class="btn-secondary" data-bank="sync">Sincronizar agora</button>' : ''}
             <button class="btn-primary" data-bank="preview">+ Conectar banco</button></div></div>
             ${feedback ? '<p role="status" class="bank-feedback">' + escapeHtml(feedback) + '</p>' : ''}
@@ -172,6 +173,7 @@ const bankPanel = (() => {
     document.getElementById('accounts-page').addEventListener('click', event => {
         const button = event.target.closest('[data-bank],[data-unlink]');
         if (!button || busy) return;
+        if (button.dataset.bank === 'cards') return cardCenter.open();
         if (button.dataset.unlink) {
             if (confirm('Parar de sincronizar esta conta? O histórico será mantido. Para revogar o consentimento, use o Meu Pluggy ou o app do banco.')) {
                 run(button, 'disconnect', {key:button.dataset.unlink});

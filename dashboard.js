@@ -171,7 +171,29 @@ async function initializeApp() {
     updateChartsTheme();
 }
 
-function toggleTheme() {
+function toggleTheme(event) {
+    const root = document.documentElement;
+    if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        applyNextTheme();
+        return;
+    }
+    if (root.classList.contains('theme-reveal')) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    root.style.setProperty('--theme-origin', x + 'px ' + y + 'px');
+    root.style.setProperty('--theme-radius', Math.ceil(radius) + 'px');
+    root.classList.add('theme-reveal');
+    const transition = document.startViewTransition(applyNextTheme);
+    transition.finished.finally(() => {
+        root.classList.remove('theme-reveal');
+        root.style.removeProperty('--theme-origin');
+        root.style.removeProperty('--theme-radius');
+    });
+}
+
+function applyNextTheme() {
     const body       = document.body;
     const current    = body.getAttribute('data-theme') || 'light';
     const next       = current === 'dark' ? 'light' : 'dark';
@@ -379,7 +401,10 @@ function initializeEventListeners() {
     // ── Mobile navigation ──────────────────────────────────────────────────
     // Sidebar toggle (hamburger button in header)
     const menuToggle = document.getElementById('menuToggle');
-    if (menuToggle) menuToggle.addEventListener('click', toggleSidebar);
+    if (menuToggle) {
+        menuToggle.addEventListener('click', toggleSidebar);
+        window.matchMedia('(min-width: 1024px)').addEventListener('change', closeSidebar);
+    }
 
     // Theme toggle (mobile header button mirrors sidebar button)
     const themeToggleMobile = document.getElementById('themeToggleMobile');
@@ -402,19 +427,22 @@ function initializeEventListeners() {
 
     // Bottom nav buttons
     document.querySelectorAll('.bottom-nav-item').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const page = btn.dataset.page;
-            if (page === 'more') {
-                toggleSidebar(); // "Mais" opens sidebar with all pages
-            } else {
-                navigateToPage(page);
-            }
-        });
+        btn.addEventListener('click', () => navigateToPage(btn.dataset.page));
     });
 
     // Close sidebar when clicking outside (overlay click already handled inline)
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') closeSidebar();
+    const profile = document.getElementById('profileMenu');
+    const dismissProfile = event => {
+        if (profile.open && !profile.contains(event.target)) profile.open = false;
+    };
+    document.addEventListener('click', dismissProfile);
+    document.addEventListener('focusin', dismissProfile);
+    document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape') return;
+        if (profile.open) {
+            profile.open = false;
+            profile.querySelector('summary').focus();
+        } else closeSidebar();
     });
 
     // Navigation (sidebar items)
@@ -499,9 +527,16 @@ function navigateToPage(page) {
     if (activeBn) activeBn.classList.add('active');
 
     // Update active page
+    const previousPage = document.querySelector('.page.active');
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
     const pageEl = document.getElementById(`${page}-page`);
     if (pageEl) pageEl.classList.add('active');
+    if (pageEl && pageEl !== previousPage) {
+        pageEl.querySelectorAll('[data-money-counter]').forEach(node => {
+            const state = moneyAnimations.get(node);
+            if (state) animateMoney(node.id, state.target, true);
+        });
+    }
 
     // Update page title
     const titles = {
@@ -531,6 +566,7 @@ function toggleSidebar() {
     const sidebar = document.querySelector('.sidebar');
     const overlay = document.getElementById('sidebarOverlay');
     const isOpen  = sidebar.classList.toggle('open');
+    document.getElementById('menuToggle').setAttribute('aria-expanded', String(isOpen));
     if (overlay) overlay.classList.toggle('active', isOpen);
     document.body.style.overflow = isOpen ? 'hidden' : '';
 }
@@ -539,6 +575,7 @@ function closeSidebar() {
     const sidebar = document.querySelector('.sidebar');
     const overlay = document.getElementById('sidebarOverlay');
     sidebar.classList.remove('open');
+    document.getElementById('menuToggle').setAttribute('aria-expanded', 'false');
     if (overlay) overlay.classList.remove('active');
     document.body.style.overflow = '';
 }
@@ -578,7 +615,7 @@ function initializeUserAvatar() {
 function initializeCategoryViewToggle() {
     const pieBtn = document.getElementById('catViewPieBtn');
     const listBtn = document.getElementById('catViewListBtn');
-    const canvas = document.getElementById('categoryPieChart');
+    const canvas = document.getElementById('categoryRing');
     const listView = document.getElementById('categoryListView');
     if (!pieBtn || !listBtn || !canvas || !listView) return;
 
@@ -586,7 +623,8 @@ function initializeCategoryViewToggle() {
         pieBtn.classList.add('active');
         listBtn.classList.remove('active');
         listView.style.display = 'none';
-        canvas.style.display = 'block';
+        canvas.style.display = 'grid';
+        charts.categoryPie?.resize();
     });
 
     listBtn.addEventListener('click', () => {
@@ -617,7 +655,7 @@ function renderCategoryListView() {
 
     listView.innerHTML = labels.map((label, i) => {
         const value = values[i] || 0;
-        const pct = Math.round((value / total) * 100);
+        const pct = value / total * 100;
         const color = colors[i] || 'var(--accent)';
         return `
             <div class="category-list-row">
@@ -625,7 +663,7 @@ function renderCategoryListView() {
                 <div class="cat-list-info">
                     <div class="cat-list-top">
                         <span>${escapeHtml(label)}</span>
-                        <span>${formatCurrency(value)} · ${pct}%</span>
+                        <span>R$ ${formatCurrency(value)} · ${escapeHtml(shareText(value,total))}</span>
                     </div>
                     <div class="cat-bar-track">
                         <div class="cat-bar-fill" style="width:${pct}%;background:${color}"></div>
@@ -1007,10 +1045,10 @@ function updateOverview() {
     const monthSavings = totalIncome - totalExpense;
 
     // Update UI
-    document.getElementById('totalBalance').textContent = `R$ ${formatCurrency(totalBalance)}`;
-    document.getElementById('monthIncome').textContent = `R$ ${formatCurrency(totalIncome)}`;
-    document.getElementById('monthExpense').textContent = `R$ ${formatCurrency(totalExpense)}`;
-    document.getElementById('monthSavings').textContent = `R$ ${formatCurrency(monthSavings)}`;
+    animateMoney('totalBalance', totalBalance);
+    animateMoney('monthIncome', totalIncome);
+    animateMoney('monthExpense', totalExpense);
+    animateMoney('monthSavings', monthSavings);
 
     // Color savings based on positive/negative
     const savingsElement = document.getElementById('monthSavings');
@@ -1204,9 +1242,9 @@ function updateAccountSummary() {
     // Atualizar elementos do resumo
     document.getElementById('summaryAccountName').textContent = selectedAccount.name;
     document.getElementById('summaryAccountType').textContent = getAccountTypeLabel(selectedAccount.type);
-    document.getElementById('summaryTotalIncomes').textContent = `R$ ${formatCurrency(totalIncomes)}`;
-    document.getElementById('summaryCurrentMonth').textContent = `R$ ${formatCurrency(currentMonthIncomes)}`;
-    document.getElementById('summaryLargestIncome').textContent = `R$ ${formatCurrency(largestIncome)}`;
+    animateMoney('summaryTotalIncomes', totalIncomes);
+    animateMoney('summaryCurrentMonth', currentMonthIncomes);
+    animateMoney('summaryLargestIncome', largestIncome);
     document.getElementById('summaryLastIncome').textContent = lastIncome
         ? `${formatMonth(lastIncome.month)} - R$ ${formatCurrency(lastIncome.amount)}`
         : '-';
@@ -1271,10 +1309,10 @@ function updateOverviewAccountSummary() {
     // Atualizar elementos do resumo
     document.getElementById('overviewSummaryAccountName').textContent = selectedAccount.name;
     document.getElementById('overviewSummaryAccountType').textContent = getAccountTypeLabel(selectedAccount.type);
-    document.getElementById('overviewAccountBalance').textContent = `R$ ${formatCurrency(selectedAccount.balance || 0)}`;
-    document.getElementById('overviewAccountIncomes').textContent = `R$ ${formatCurrency(monthIncomes)}`;
-    document.getElementById('overviewAccountExpenses').textContent = `R$ ${formatCurrency(monthExpenses)}`;
-    document.getElementById('overviewMonthBalance').textContent = `R$ ${formatCurrency(monthBalance)}`;
+    animateMoney('overviewAccountBalance', selectedAccount.balance || 0);
+    animateMoney('overviewAccountIncomes', monthIncomes);
+    animateMoney('overviewAccountExpenses', monthExpenses);
+    animateMoney('overviewMonthBalance', monthBalance);
 
     // Mostrar resumo
     summaryContainer.style.display = 'block';
@@ -2427,14 +2465,14 @@ const percentageLabelsPlugin = {
             const { ctx } = chart;
             ctx.save();
             ctx.font = '700 12px Inter, sans-serif';
-            ctx.fillStyle = '#fff';
+            ctx.fillStyle = '#14202a';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
 
             meta.data.forEach((arc, i) => {
                 const value = dataArr[i] || 0;
                 const pct = (value / total) * 100;
-                if (pct < 4) return; // evita poluir fatias muito pequenas
+                if (!chart.getDataVisibility(i) || pct < 7 || arc.outerRadius < 90) return;
                 const pos = arc.tooltipPosition();
                 ctx.fillText(pct.toFixed(1).replace('.', ',') + '%', pos.x, pos.y);
             });
@@ -2453,7 +2491,7 @@ function initializeCharts() {
     try { createMonthlyTrendChart(); } catch (e) { console.error('Erro ao criar gráfico Evolução Mensal:', e); }
     try { createCategoryPieChart(); } catch (e) { console.error('Erro ao criar gráfico Gastos por Categoria:', e); }
     try { createAnnualChart(); } catch (e) { console.error('Erro ao criar gráfico Economia Anual:', e); }
-    try { createExpenseDistributionChart(); } catch (e) { console.error('Erro ao criar gráfico Distribuição de Despesas:', e); }
+    try { createExpenseDistributionChart(); updateChartsTheme(); } catch (e) { console.error('Erro ao criar gráfico Distribuição de Despesas:', e); }
 }
 
 let trendChartType = 'bar';
@@ -2464,16 +2502,16 @@ function buildTrendDatasets() {
             {
                 label: 'Receitas',
                 data: [],
-                borderColor: getComputedStyle(document.body).getPropertyValue('--ink-chart').trim(),
-                backgroundColor: 'rgba(114, 126, 119, 0.1)',
+                borderColor: () => chartToken('--ink-chart'),
+                backgroundColor: () => chartToken('--ink-chart') + '21',
                 fill: true,
                 tension: 0.4
             },
             {
                 label: 'Despesas',
                 data: [],
-                borderColor: '#9fae99',
-                backgroundColor: 'rgba(159, 174, 153, 0.1)',
+                borderColor: () => chartToken('--spend-chart'),
+                backgroundColor: () => chartToken('--spend-chart') + '21',
                 fill: true,
                 tension: 0.4
             }
@@ -2483,14 +2521,14 @@ function buildTrendDatasets() {
         {
             label: 'Receitas',
             data: [],
-            backgroundColor: getComputedStyle(document.body).getPropertyValue('--ink-chart').trim(),
+            backgroundColor: () => chartToken('--ink-chart'),
             borderRadius: 6,
             maxBarThickness: 28
         },
         {
             label: 'Despesas',
             data: [],
-            backgroundColor: '#9fae99',
+            backgroundColor: () => chartToken('--spend-chart'),
             borderRadius: 6,
             maxBarThickness: 28
         }
@@ -2552,7 +2590,7 @@ function createCategoryPieChart() {
             datasets: [{
                 data: [],
                 backgroundColor: [],
-                borderColor: '#222421',
+                borderColor: () => chartToken('--bg-card'),
                 borderWidth: 2
             }]
         },
@@ -2560,40 +2598,35 @@ function createCategoryPieChart() {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
-                legend: {
-                    position: 'right', labels: { color: '#f4f5ef' }
-                },
+                legend: {display:false},
                 percentageLabels: {}
             }
         }
     });
 }
 
-function createAnnualChart() {
-    const ctx = document.getElementById('annualChart');
-    if (!ctx) return;
+function chartToken(name) {
+    return getComputedStyle(document.body).getPropertyValue(name).trim();
+}
 
-    charts.annual = new Chart(ctx.getContext('2d'), {
+function createAnnualChart() {
+    const canvas = document.getElementById('annualChart');
+    if (!canvas) return;
+    charts.annual = new Chart(canvas, {
         type: 'bar',
-        data: {
-            labels: [],
-            datasets: [{
-                label: 'Economia Mensal',
-                data: [],
-                backgroundColor: '#2563EB'
-            }]
-        },
+        data: { labels: [], datasets: [{
+            label: 'Economia', data: [], maxBarThickness: 32, borderRadius: 7,
+            backgroundColor: ctx => chartToken(ctx.raw < 0 ? '--loss' : '--gain')
+        }] },
         options: {
-            responsive: true,
-            maintainAspectRatio: false,
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { display: false }, tooltip: { callbacks: {
+                label: ctx => ' Economia: R$ ' + formatCurrency(ctx.raw)
+            } } },
             scales: {
-                y: {
-                    beginAtZero: true,
-                    ticks: {
-                        callback: function(value) {
-                            return 'R$ ' + value.toLocaleString('pt-BR');
-                        }
-                    }
+                x: { grid: {display:false}, border:{display:false}, ticks:{maxRotation:0} },
+                y: { beginAtZero:true, border:{display:false, dash:[4,4]},
+                    ticks:{maxTicksLimit:7, callback: v => 'R$ ' + (Math.abs(v)>=1000 ? (v/1000).toLocaleString('pt-BR')+'k' : v)}
                 }
             }
         }
@@ -2601,28 +2634,47 @@ function createAnnualChart() {
 }
 
 function createExpenseDistributionChart() {
-    const ctx = document.getElementById('expenseDistributionChart');
-    if (!ctx) return;
-
-    charts.expenseDistribution = new Chart(ctx.getContext('2d'), {
-        type: 'polarArea',
-        data: {
-            labels: [],
-            datasets: [{
-                data: [],
-                backgroundColor: []
-            }]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: {
-                    position: 'right'
-                }
-            }
+    const canvas = document.getElementById('expenseDistributionChart');
+    if (!canvas) return;
+    charts.expenseDistribution = new Chart(canvas, {
+        type:'doughnut',
+        data:{ labels:[], datasets:[{data:[], backgroundColor:[], borderWidth:0, spacing:2, borderRadius:4}] },
+        options:{
+            responsive:true, maintainAspectRatio:false, cutout:'72%', layout:{padding:6},
+            plugins:{legend:{display:false},percentageLabels:false,tooltip:{callbacks:{
+                label: ctx => ' R$ ' + formatCurrency(ctx.raw)
+            }}}
         }
     });
+}
+
+function spendingBreakdown(entries) {
+    const totals = new Map();
+    const names = new Map(categories.map(c => [c._id,c.name]));
+    for (const row of entries) {
+        const label = names.get(row.category_id) || (row.reason?.startsWith('Transferência:') ? 'Transferência' : 'Outros');
+        totals.set(label, (totals.get(label) || 0) + (row.expense || 0));
+    }
+    const palette = ['#78b8e8','#69ceaf','#ffa58d','#eac964','#b6a1f2','#54bfc7','#e891b5',
+        '#6685d7','#b3d483','#e59e5b','#8ea6b7','#ca83d7','#4fa990','#da7775','#a2c8f2'];
+    return Array.from(totals, ([name,value]) => ({name,value}))
+        .filter(r => r.value > 0).sort((a,b) => b.value-a.value)
+        .map((r,i) => ({...r, color:palette[i] || 'hsl(' + ((i*137)%360) + ',60%,65%)'}));
+}
+
+function drawSpending(chart, rows) {
+    chart.data.labels.forEach((_,i) => {
+        if (!chart.getDataVisibility(i)) chart.toggleDataVisibility(i);
+    });
+    chart.data.labels = rows.map(r => r.name);
+    chart.data.datasets[0].data = rows.map(r => r.value);
+    chart.data.datasets[0].backgroundColor = rows.map(r => r.color);
+    chart.update();
+}
+
+function shareText(value,total) {
+    const pct = total ? value*100/total : 0;
+    return pct > 0 && pct < 0.1 ? '<0,1%' : pct.toLocaleString('pt-BR',{maximumFractionDigits:1})+'%';
 }
 
 function updateOverviewCharts() {
@@ -2659,9 +2711,7 @@ function updateMonthlyTrendChart() {
     const labels = months.map(month => {
         const [year, m] = month.split('-');
         const date = new Date(year, m - 1);
-        return trendChartMonths > 6
-            ? date.toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' })
-            : date.toLocaleDateString('pt-BR', { month: 'short' }).replace(/^\w/, c => c.toUpperCase());
+        return date.toLocaleDateString('pt-BR', { month: 'short' }).replace(/^\w/, c => c.toUpperCase());
     });
 
     const net = incomeData.map((value, i) => value - expenseData[i]);
@@ -2686,23 +2736,15 @@ function updateCategoryPieChart() {
     const currentMonth = todayLocalISODate().slice(0, 7);
     const monthExpenses = transactions.filter(t => t.month === currentMonth);
 
-    const categoryData = {};
-    monthExpenses.forEach(t => {
-        const category = categories.find(c => c._id === t.category_id);
-        const categoryName = category ? category.name : (t.reason?.startsWith('Transferência:') ? 'Transferência' : 'Outros');
-        categoryData[categoryName] = (categoryData[categoryName] || 0) + (t.expense || 0);
-    });
-
-    const colors = [
-        '#adc5ad', '#dfc3a0', '#9baec6', '#d69889',
-        '#b9abd3', '#a5cdcc', '#deb5c2', '#789586'
-    ];
-
-    document.getElementById('categoryEmpty').hidden = monthExpenses.length > 0;
-    charts.categoryPie.data.labels = Object.keys(categoryData);
-    charts.categoryPie.data.datasets[0].data = Object.values(categoryData);
-    charts.categoryPie.data.datasets[0].backgroundColor = colors.slice(0, Object.keys(categoryData).length);
-    charts.categoryPie.update();
+    const rows = spendingBreakdown(monthExpenses);
+    document.getElementById('categoryEmpty').hidden = rows.length > 0;
+    drawSpending(charts.categoryPie, rows);
+    const total = rows.reduce((sum,r) => sum+r.value,0);
+    const key = document.getElementById('monthKey');
+    key.innerHTML = rows.map((r,i) =>
+        '<button type="button" data-slice="'+i+'" aria-pressed="true"><i style="background:'+r.color+'"></i><span>'+
+        escapeHtml(r.name)+'</span><b>'+escapeHtml(shareText(r.value,total))+'</b></button>').join('');
+    bindSlices(key, charts.categoryPie);
 
     // Se a visão em lista estiver ativa, mantém ela sincronizada com os novos dados
     const listView = document.getElementById('categoryListView');
@@ -2737,47 +2779,49 @@ function updateAnnualChart() {
         return date.toLocaleDateString('pt-BR', { month: 'short' });
     });
 
+    animateMoney('annualNet', savingsData.reduce((sum,v) => sum+v,0));
     charts.annual.data.labels = labels;
     charts.annual.data.datasets[0].data = savingsData;
     charts.annual.update();
 }
 
 function updateExpenseDistributionChart() {
-    if (!charts.expenseDistribution) return;
+    const chart = charts.expenseDistribution;
+    if (!chart) return;
+    const rows = spendingBreakdown(transactions);
+    const total = rows.reduce((sum,r) => sum + r.value,0);
+    animateMoney('distributionTotal', total);
+    document.getElementById('ringLabel').innerHTML = '<strong>' + rows.length + '</strong>' +
+        (rows.length === 1 ? 'categoria' : 'categorias');
+    document.getElementById('distributionList').innerHTML = rows.map((r,i) =>
+        '<button type="button" data-slice="'+i+'" aria-pressed="true"><i style="background:'+r.color+'"></i><span>'+
+        escapeHtml(r.name)+'<small>R$ '+formatCurrency(r.value)+'</small></span><b>'+
+        escapeHtml(shareText(r.value,total))+'</b></button>').join('') || 'Sem despesas registradas';
+    drawSpending(chart, rows);
+    bindSlices(document.getElementById('distributionList'), chart);
+}
 
-    const categoryData = {};
-    transactions.forEach(t => {
-        const category = categories.find(c => c._id === t.category_id);
-        const categoryName = category ? category.name : (t.reason?.startsWith('Transferência:') ? 'Transferência' : 'Outros');
-        categoryData[categoryName] = (categoryData[categoryName] || 0) + (t.expense || 0);
-    });
-
-    const colors = [
-        '#adc5ad', '#dfc3a0', '#9baec6', '#d69889',
-        '#b9abd3', '#a5cdcc', '#deb5c2', '#789586'
-    ];
-
-    charts.expenseDistribution.data.labels = Object.keys(categoryData);
-    charts.expenseDistribution.data.datasets[0].data = Object.values(categoryData);
-    charts.expenseDistribution.data.datasets[0].backgroundColor = colors.slice(0, Object.keys(categoryData).length);
-    charts.expenseDistribution.update();
+function bindSlices(list, chart) {
+    list.onclick = event => {
+        const btn = event.target.closest('button[data-slice]');
+        if (!btn) return;
+        const index = Number(btn.dataset.slice);
+        chart.toggleDataVisibility(index);
+        btn.setAttribute('aria-pressed', String(chart.getDataVisibility(index)));
+        chart.update();
+    };
 }
 
 function updateChartsTheme() {
     const isDark = document.body.getAttribute('data-theme') === 'dark';
-    const textColor = isDark ? '#F3F4F6' : '#111827';
-    const gridColor = isDark ? '#40443d' : '#e2e5dd';
+    const textColor = chartToken('--text-secondary');
+    const gridColor = chartToken('--border');
 
     Object.values(charts).forEach(chart => {
         if (chart && chart.options) {
             if (chart.options.plugins && chart.options.plugins.legend) {
                 chart.options.plugins.legend.labels ??= {};
-                chart.options.plugins.legend.labels.color = chart === charts.categoryPie ? '#f4f5ef' : textColor;
-                if (chart === charts.monthlyTrend) {
-                    const {backgroundColor, borderColor} = buildTrendDatasets()[0];
-                    chart.data.datasets[0].backgroundColor = backgroundColor;
-                    if (borderColor) chart.data.datasets[0].borderColor = borderColor;
-                }
+                chart.options.plugins.legend.labels.color = textColor;
             }
 
             if (chart.options.scales) {
@@ -2786,12 +2830,13 @@ function updateChartsTheme() {
                         chart.options.scales[axis].ticks ??= {};
                         chart.options.scales[axis].ticks.color = textColor;
                         chart.options.scales[axis].grid ??= {};
-                        chart.options.scales[axis].grid.color = gridColor;
+                        chart.options.scales[axis].grid.color = ctx => ctx.tick?.value === 0 ? chartToken('--border-strong') : gridColor;
                     }
                 });
             }
 
-            chart.update();
+            chart.stop();
+            chart.update('none');
         }
     });
 }
@@ -2875,15 +2920,58 @@ async function handleImport(event) {
 }
 
 // Utility Functions
+const moneyFormatter = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const moneyAnimations = new WeakMap();
+const moneyObserver = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+    for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        moneyObserver.unobserve(entry.target);
+        moneyAnimations.get(entry.target)?.start();
+    }
+});
+
+function animateMoney(id, value, restart = false) {
+    const node = document.getElementById(id);
+    const target = Number.isFinite(Number(value)) ? Number(value) : 0;
+    const previous = moneyAnimations.get(node);
+    if (!restart && previous?.target === target) return;
+    if (node.dataset) node.dataset.moneyCounter = '';
+    if (previous?.frame) cancelAnimationFrame(previous.frame);
+    const from = restart ? 0 : (previous?.current ?? 0);
+    const state = { target, current: from };
+    moneyAnimations.set(node, state);
+    const render = amount => {
+        state.current = amount;
+        node.textContent = 'R$ ' + formatCurrency(amount);
+    };
+    state.start = () => {
+        if (from === target || !window.requestAnimationFrame || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            render(target);
+            return;
+        }
+        const start = performance.now();
+        const tick = now => {
+            const progress = Math.max(0, (now - start) / 1200);
+            if (progress >= 1) return render(target);
+            render(target + (from - target) * (1 - progress) ** 3);
+            state.frame = requestAnimationFrame(tick);
+        };
+        tick(start);
+    };
+    if (moneyObserver && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        render(from);
+        moneyObserver.observe(node);
+    } else {
+        state.start();
+    }
+}
+
 function formatCurrency(value) {
     let v = Number(value);
     if (!Number.isFinite(v)) v = 0;      // null/undefined/NaN/Infinity -> 0
     v = Math.round(v * 100) / 100;       // arredonda para centavos ANTES de checar zero
     if (v === 0) v = 0;                  // -0.003 vira -0 depois do round; normaliza pra 0 positivo
-    return new Intl.NumberFormat('pt-BR', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2
-    }).format(v);
+    return moneyFormatter.format(v);
 }
 
 function formatMonth(monthString) {

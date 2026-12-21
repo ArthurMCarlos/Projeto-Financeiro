@@ -79,3 +79,25 @@ test('Metas aparecem uma vez, respeitam os filtros e mantêm o modo manual', () 
     assert.match(elements.goalsContainer.innerHTML,/Atualizar/);
     assert.doesNotMatch(elements.goalsContainer.innerHTML,/Almoço/);
 });
+
+test('Contagem continua do valor visivel e termina nos centavos corretos', () => {
+    const {run, elements} = view();
+    run("performance={now:()=>0}; window.matchMedia=()=>({matches:false}); window.requestAnimationFrame=requestAnimationFrame=fn=>{nextFrame=fn;return 1}; cancelAnimationFrame=()=>{}; animateMoney('totalBalance',800); nextFrame(600)");
+    assert.equal(elements.totalBalance.textContent, 'R$ 700,00');
+    run("animateMoney('totalBalance',-1234.56)");
+    assert.equal(elements.totalBalance.textContent, 'R$ 700,00');
+    run('nextFrame(1200)');
+    assert.equal(elements.totalBalance.textContent, 'R$ -1.234,56');
+    run("window.matchMedia=()=>({matches:true}); animateMoney('totalBalance',0.01)");
+    assert.equal(elements.totalBalance.textContent, 'R$ 0,01');
+});
+
+test('Voltar a uma aba reinicia a contagem, atualizar o mesmo valor preserva o total', () => {
+    const {run, elements} = view();
+    run("performance={now:()=>0}; window.matchMedia=()=>({matches:false}); window.requestAnimationFrame=requestAnimationFrame=fn=>{nextFrame=fn;return 1}; cancelAnimationFrame=()=>{}; animateMoney('monthIncome',5800); nextFrame(1200); animateMoney('monthIncome',5800)");
+    assert.equal(elements.monthIncome.textContent, 'R$ 5.800,00');
+    run("animateMoney('monthIncome',5800,true)");
+    assert.equal(elements.monthIncome.textContent, 'R$ 0,00');
+    run("nextFrame(1200)");
+    assert.equal(elements.monthIncome.textContent, 'R$ 5.800,00');
+});
