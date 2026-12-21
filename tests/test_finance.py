@@ -348,6 +348,8 @@ class FinanceTests(unittest.TestCase):
             self.assertEqual(classify('Pagamento com Pix Light Servicos de El',cats,{}),'b')
             self.assertEqual(classify('Pagamento de Pix QR Code Pix Marketplace',cats,{}),'c')
             self.assertEqual(classify('Pagamento Shopar Placa Mãe',cats,{}),'c')
+            self.assertEqual(classify('Compra débito Sulacap Armarinhos De',cats,{}),'o')
+            self.assertEqual(classify('Pagamento Pessoa',cats,{}),'o')
 
     def test_transfer_projection(self):
         from bank_sync import transfer_view, digest

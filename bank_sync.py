@@ -29,7 +29,7 @@ def classify(name, categories, learned):
         return learned[key]
     if 'fatura' in key.split() and 'contas' in categories:
         return categories['contas']
-    if 'compras presentes' in categories and re.search(r'\b(gigante da colina bs|pix marketplace|shopar placa mae|sulacap armarinhos)\b', key):
+    if 'compras presentes' in categories and re.search(r'\b(gigante da colina bs|pix marketplace|shopar placa mae)\b', key):
         return categories['compras presentes']
     if 'mercado' in categories and re.search(r'\b(supermercado|hortifruti|atacadao|mercearia)\b', key):
         return categories['mercado']
