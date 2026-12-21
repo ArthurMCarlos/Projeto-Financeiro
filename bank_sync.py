@@ -113,6 +113,7 @@ class Ledger:
     def status(self):
         active = [a for a in self.linked().values() if a.get('bank_active')]
         return dict(mode=self.mode, count=len(active),
+                    review=[item for a in active for item in a.get('bank_review', [])],
                     recurring=subscriptions(self.rows('transactions')) if active else [],
                     last=min((a.get('bank_sync') or '' for a in active), default=''))
 
@@ -161,6 +162,7 @@ class Ledger:
                 fields.update(name=meta['name'], type=meta['type'], balance=meta['balance'])
             accounts[key] = self.save('accounts', account, fields)
         totals = dict(imported=0, reconciled=0, transfers=0, updated=0, unpaired=0)
+        review = defaultdict(list)
         categories = {clean(c['name']):str(c['_id']) for c in self.rows('categories')}
         history = {n:self.rows(n) for n in ('transactions','incomes','transfers')}
         indexed = {r['bank_ref']:r for group in history.values() for r in group if r.get('bank_ref')}
@@ -206,9 +208,17 @@ class Ledger:
                     self.save(table, doc, {amount:value, 'date':row['day'], 'month':row['day'][:7]})
                     totals['updated'] += 1
                 continue
-            match = next((r for r in history[table] if not r.get('bank_ref') and
-                          r.get('account_id') == account_id and r.get('date') == row['day']
-                          and r.get(amount) == value and clean(r.get(label,'') or '') == clean(row['name'])),None)
+            candidates = [r for r in history[table] if not r.get('bank_ref')
+                          and r.get('account_id') in (account_id, None, '')
+                          and r.get(amount) == value and r.get('date')
+                          and abs((datetime.fromisoformat(r['date'][:10]) -
+                                   datetime.fromisoformat(row['day'])).days) <= 2]
+            match = next((r for r in candidates if r.get('account_id') == account_id
+                          and r['date'] == row['day'] and clean(r.get(label) or '') == clean(row['name'])), None)
+            if not match and candidates:
+                review[row['account']].append(dict(day=row['day'], name=row['name'], value=row['value'],
+                    account=accounts[row['account']]['name']))
+                continue
             fields = {'bank_ref':ref}
             if match is None:
                 fields.update({label:row['name'], amount:value, 'account_id':account_id,
@@ -224,7 +234,8 @@ class Ledger:
         for key,acc in accounts.items():
             balance = catalog[key]['balance']
             activity = self.b.account_activity(self.uid, str(acc['_id']))
-            self.save('accounts', acc, dict(balance=balance, initial_balance=money(balance-activity), bank_sync=now))
+            self.save('accounts', acc, dict(balance=balance, initial_balance=money(balance-activity),
+                                           bank_review=review[key], bank_sync=now))
         return totals
 
 

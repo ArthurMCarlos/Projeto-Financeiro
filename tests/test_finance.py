@@ -287,6 +287,19 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(sorted(r['expense'] for r in rides),[25,35])
         self.assertTrue(all(r['category_id']==categories['Lazer'] for r in rides))
 
+    @patch.dict(os.environ, PLUGGY_MODE='demo', RENDER='', FLASK_ENV='testing')
+    def test_review_manual_description(self):
+        local = self.account(100)
+        day = datetime.now(app.BUSINESS_TZ).date().isoformat()
+        cat = self.api('GET','categories')['categories'][0]['_id']
+        self.api('POST','transactions',account_id=local,month=day[:7],date=day,
+                 reason='Lanche',expense=54.90,category_id=cat)
+        first = self.api('POST','bank',action='preview')['accounts'][0]['key']
+        self.api('POST','bank',action='connect',accounts={first:local})
+        self.api('POST','bank',action='sync')
+        self.assertEqual(len(self.api('GET','bank')['review']),1)
+        self.assertEqual(sum(t['expense']==54.90 for t in self.api('GET','transactions')['transactions']),1)
+
     def test_preview_read_only(self):
         with patch('bank_sync.mode_for',return_value='preview'), patch('bank_sync.Passport') as client:
             client.return_value.accounts.return_value = {str(i):dict(name='Banco',balance=1,type='corrente') for i in range(4)}

@@ -43,6 +43,10 @@ const bankPanel = (() => {
             ${state.count ? '<button class="btn-secondary" data-bank="sync">Sincronizar agora</button>' : ''}
             <button class="btn-primary" data-bank="preview">+ Conectar banco</button></div></div>
             ${feedback ? '<p role="status" class="bank-feedback">' + escapeHtml(feedback) + '</p>' : ''}
+            ${state.review?.length ? `<details class="bank-recurring"><summary>Possíveis duplicatas não importadas (${state.review.length})</summary>
+                <p>Confira os lançamentos manuais de mesmo valor em até dois dias. Para conciliar, ajuste a descrição e a data na conta correspondente e sincronize novamente.</p>
+                <ul>${state.review.map(r => `<li><div><strong>${escapeHtml(r.name)}</strong>
+                <small>${escapeHtml(r.account)} · ${escapeHtml(r.day)}</small></div><strong>${money(r.value)}</strong></li>`).join('')}</ul></details>` : ''}
             ${recurring ? '<details class="bank-recurring" open><summary>Assinaturas e recorrências (' + state.recurring.length +
                 ')</summary><p>Estimativas com base em três cobranças mensais. Valores da última cobrança.</p><ul>' +
                 recurring + '</ul></details>' : ''}`;
