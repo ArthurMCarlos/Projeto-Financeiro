@@ -2516,6 +2516,8 @@ import card_review
 card_review.install(sys.modules[__name__])
 import hybrid
 hybrid.install(sys.modules[__name__])
+import private_snapshot
+private_snapshot.install(sys.modules[__name__])
 _scheduler.start()
 print("✅ Scheduler de reset de cartões iniciado (roda todo dia às 00:05)")
 
