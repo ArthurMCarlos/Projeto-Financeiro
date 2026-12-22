@@ -31,7 +31,10 @@
     #hybridCenter section {grid-template-columns:repeat(2,1fr)}
     #hybridCenter #hyRows {max-height:none;overflow:visible}
     #hybridCenter #hyTotals div:last-child {grid-column:1/-1}
-    #hybridCenter footer {bottom:-14px;gap:6px;padding:8px 0 14px;border-top:1px solid var(--border)}
+    #hybridCenter footer {bottom:-14px;z-index:2;gap:6px;padding:8px 0 14px;border-top:1px solid var(--border)}
+    #hybridCenter section div {padding:9px}
+    #hybridCenter section strong {font-size:1rem}
+    #hybridCenter p {margin:8px 0}
     #hybridCenter footer span {width:100%;font-size:.78rem}
     #hybridCenter footer button {flex:1 1 auto;padding:8px;font-size:.82rem}
     #hybridCenter .hyFilters {position:sticky;top:-14px;background:var(--bg-card);padding:10px 0;gap:6px;z-index:1}
