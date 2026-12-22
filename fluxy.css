@@ -213,6 +213,15 @@ body .bottom-nav-item.active{color:var(--accent);font-weight:700}
 .bank-caption{gap:6px;margin:0}
 .bank-caption button{background:none;border:none;color:inherit;text-decoration:underline;cursor:pointer;margin-left:auto;padding:6px}
 .bank-buttons{gap:8px}
+.bank-health{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:10px;margin:16px 0 10px}
+.bank-health article{background:var(--bg-secondary);border:1px solid var(--border);border-radius:16px;padding:14px;overflow-wrap:anywhere}
+.bank-health strong{display:block;font-size:.92rem}
+.bank-health small{display:inline-flex;align-items:center;gap:6px;font-size:.76rem;color:var(--danger);margin:5px 0 10px}
+.bank-health small:before{content:'';background:currentColor;border-radius:50%;width:7px;height:7px}
+.bank-health .healthy{color:var(--success)}
+.bank-health dl div{display:flex;justify-content:space-between;flex-wrap:wrap;gap:5px;font-size:.77rem;padding:3px 0}
+.bank-health dt{color:var(--text-secondary)}
+.bank-health dd{margin:0;font-variant-numeric:tabular-nums}
 .bank-buttons button{font-size:.83rem}
 .bank-buttons button:disabled{opacity:.48;cursor:default}
 .bank-recurring{margin-top:16px;padding-top:15px;border-top:1px solid var(--border)}

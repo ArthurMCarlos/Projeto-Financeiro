@@ -21,7 +21,13 @@ Confira em /health se o armazenamento é em memória. Em /login.html, faça um c
 2. Configure somente no backend os segredos PLUGGY_CLIENT_ID, PLUGGY_CLIENT_SECRET e PLUGGY_ITEM_IDS (IDs separados por vírgula). Defina PLUGGY_OWNER_ID como o _id em texto do seu usuário no MongoDB do Fluxy. Verifique SECRET_KEY forte e persistente e MONGODB_URI. Nunca publique as chaves no frontend, Git ou chat.
 3. Defina PLUGGY_MODE=live e reinicie o backend. Confira a prévia antes de vincular uma conta. Ao vincular uma existente, o saldo do banco prevalece e o saldo inicial é ajustado para conciliar o histórico. Comece com uma conta e revise as movimentações.
 
-Com o servidor ativo, o agendador verifica a cada 30 minutos se passaram seis horas desde a sincronização. O botão manual consulta os dados disponíveis na Pluggy. Desconectar no Fluxy preserva o histórico e interrompe novas importações da conta. Revogue a autorização separadamente no provedor.
+O Fluxy verifica as contas na inicialização do servidor no Render, ao abrir ou voltar ao painel e a cada 30 minutos com o servidor ativo. Verificações comuns próximas usam os últimos 10 minutos de cache. Uma mudança no saldo, situação ou data do Pluggy dispara a leitura conjunta dos extratos. Após seis horas sem leitura completa, a próxima verificação refaz a consulta. O botão manual consulta o último extrato disponível sem forçar atualização no banco.
+
+Em Contas, a data do Meu Pluggy usa lastUpdatedAt da conexão ou updatedAt da conta. O aviso de atraso aparece após 24 horas. Pendências ficam separadas e são substituídas na próxima leitura completa. Somente lançamentos efetivados entram nos totais. Desconectar no Fluxy preserva o histórico e interrompe novas importações da conta. Revogue a autorização separadamente no provedor.
+
+## Webhook
+
+No Passport, registre uma vez o evento item/updated no endereço HTTPS do backend com o caminho /api/pluggy/webhook. Se o painel aceitar cabeçalhos personalizados, defina X-Fluxy-Secret e o mesmo valor em PLUGGY_WEBHOOK_SECRET no servidor. Sem esse recurso o aviso não tem autenticação de origem. Ele apenas agenda uma consulta para conexões conhecidas. O Fluxy sempre busca os dados na API autenticada e nunca lança valores recebidos pelo webhook. Avisos simultâneos são agrupados e a fila é conferida a cada dois minutos com o serviço ativo.
 
 ## Revisão dos lançamentos
 

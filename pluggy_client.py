@@ -2,6 +2,7 @@
 import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
@@ -40,8 +41,8 @@ def local_day(value):
     return stamp.astimezone(TZ).date()
 
 
-def normalize(row, account_id):
-    if row.get('accountId') != account_id or row.get('status') != 'POSTED':
+def normalize(row, account_id, *, status='POSTED'):
+    if row.get('accountId') != account_id or row.get('status') != status:
         return None
     if row.get('currencyCode') not in ('BRL', None) or row.get('type') not in ('CREDIT', 'DEBIT'):
         return None
@@ -61,6 +62,7 @@ def normalize(row, account_id):
 
 class Passport:
     def __init__(self):
+        self.pending = {}
         self.items = list(dict.fromkeys(i.strip() for i in os.getenv('PLUGGY_ITEM_IDS', '').split(',') if i.strip()))
         client = os.getenv('PLUGGY_CLIENT_ID')
         secret = os.getenv('PLUGGY_CLIENT_SECRET')
@@ -90,37 +92,53 @@ class Passport:
         except (URLError, OSError, ValueError):
             raise BankError('Falha ao consultar o Meu Pluggy. Tente novamente.') from None
 
-    def accounts(self):
+    def _institution(self, item):
         result = {}
-        for item in self.items:
-            if not re.fullmatch(r'[a-zA-Z0-9_-]+', item):
-                raise BankError('Identificador de conexão inválido.')
-            info = self.request('/items/' + item)
-            if info.get('status') in ('LOGIN_ERROR', 'WAITING_USER_INPUT', 'OUTDATED'):
-                raise BankError('Atualize sua autorização ou conexão no Meu Pluggy.')
-            bank = (info.get('connector') or {}).get('name', 'Banco')
-            page = self.request('/accounts?' + urlencode({'itemId': item}))
+        if not re.fullmatch(r'[a-zA-Z0-9_-]+', item):
+            raise BankError('Identificador de conexão inválido.')
+        info = self.request('/items/' + item)
+        if info.get('status') in ('LOGIN_ERROR', 'WAITING_USER_INPUT', 'OUTDATED'):
+            raise BankError('Atualize sua autorização ou conexão no Meu Pluggy.')
+        bank = (info.get('connector') or {}).get('name', 'Banco')
+        for number in range(1, 101):
+            page = self.request('/accounts?' + urlencode({'itemId': item, 'page': number}))
             for acc in page['results']:
                 if acc.get('type') != 'BANK' or acc.get('currencyCode') != 'BRL':
                     continue
                 last = re.sub(r'\D', '', str(acc.get('number') or ''))[-4:]
                 label = f"{bank} · {acc.get('name') or 'Conta'}"
                 result[acc['id']] = dict(name=label + (' ••' + last if last else ''),
+                                         source_at=info.get('lastUpdatedAt'),
+                                         account_at=acc.get('updatedAt'),
+                                         source_status=info.get('status'),
                                          balance=money(acc['balance']),
                                          type='poupanca' if acc.get('subtype') == 'SAVINGS_ACCOUNT' else 'corrente')
-        return result
+            if number >= int(page.get('totalPages') or 1):
+                return result
+        raise BankError('Lista de contas incompleta.')
+
+    def accounts(self):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            return {k:v for group in pool.map(self._institution, self.items) for k,v in group.items()}
 
     def transactions(self, account_id, today):
         suffix = '?' + urlencode({'accountId': account_id, 'dateFrom': today - timedelta(days=89), 'dateTo': today})
-        rows = []
+        rows, waiting, posted = [], {}, set()
         for _ in range(100):
             page = self.request('/v2/transactions' + suffix)
             for entry in page['results']:
-                row = normalize(entry, account_id)
+                pending = entry.get('status') == 'PENDING'
+                row = normalize(entry, account_id, status='PENDING' if pending else 'POSTED')
                 if row:
-                    rows.append(row)
+                    if pending:
+                        if (today - timedelta(days=89)).isoformat() <= row['day'] <= today.isoformat():
+                            waiting[row['key']] = dict(day=row['day'], name=row['name'], value=row['value'])
+                    else:
+                        posted.add(row['key'])
+                        rows.append(row)
             suffix = page.get('next')
             if not suffix:
+                self.pending[account_id] = [v for k,v in waiting.items() if k not in posted]
                 return rows
             if not isinstance(suffix, str) or not suffix.startswith('?'):
                 break

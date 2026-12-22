@@ -12,6 +12,52 @@ const bankPanel = (() => {
     const money = value => 'R$ ' + formatCurrency(value);
     const when = iso => new Date(iso).toLocaleString('pt-BR', {dateStyle:'short', timeStyle:'short'});
     const demo = () => state.mode === 'demo';
+    let checking = false;
+    let checkWarning = '';
+    const age = iso => iso ? Date.now() - Date.parse(iso) : Infinity;
+
+    function health() {
+        if (state.mode !== 'live' || !state.count) return '';
+        const banks = state.institutions || [];
+        const pending = banks.flatMap(b => (b.pending || []).map(p => ({...p,account:b.name})));
+        return `<div class="bank-health">${banks.map(b => {
+            const status = b.status === 'UPDATING' ? 'Em atualização' :
+                b.status === 'PARTIAL_SUCCESS' ? 'Dados parciais' :
+                b.status && b.status !== 'UPDATED' ? 'Conferir conexão' :
+                !b.source ? 'Data indisponível' : age(b.source) > 24*3600000 ? 'Dados há mais de 24 h' :
+                age(b.checked) > 6*3600000 ? 'Verificação atrasada' : 'Em dia';
+            return `<article><strong>${escapeHtml(b.name)}</strong>
+                <small class="${status==='Em dia'?'healthy':''}">${status}</small>
+                <dl>${[['Meu Pluggy',b.source],['Extrato no Fluxy',b.synced],['Verificação',b.checked]].map(([label,t]) =>
+                    `<div><dt>${label}</dt><dd>${t ? when(t) : '—'}</dd></div>`).join('')}</dl></article>`;
+        }).join('')}</div>
+        <p role="status">${checking?'Verificando novas movimentações…':escapeHtml(checkWarning) ||
+            'O Meu Pluggy atualiza os bancos diariamente. Sincronizar agora consulta o último extrato disponível.'}</p>
+        ${pending.length?`<details class="bank-recurring" open><summary>Movimentações pendentes (${pending.length})</summary>
+            <p>Aguardando confirmação do banco. Fora dos totais de receitas e despesas.</p>
+            <ul>${pending.map(p=>`<li>${fluxIcon('calendar')}<div><strong>${escapeHtml(p.name)}</strong>
+            <small>${escapeHtml(p.account)} · ${formatDate(p.day)}</small></div>
+            <strong>${p.value<0?'−':'+'} ${money(Math.abs(p.value))}</strong></li>`).join('')}</ul></details>`:''}`;
+    }
+
+    async function check() {
+        if (busy || checking || !accounts.some(a=>a.bank_active && a.bank_mode==='live')) return;
+        checking = true;
+        checkWarning = '';
+        if (state.mode==='live') render();
+        try {
+            const before = accounts.filter(a=>a.bank_active).map(a=>a.bank_sync || '').sort()[0];
+            const result = await post('check');
+            await load();
+            if (result?.refreshed || (state.last && before !== state.last)) await loadAllData();
+        } catch (error) {
+            checkWarning = error.message || 'Não foi possível verificar as contas.';
+            await load();
+        } finally {
+            checking = false;
+            render();
+        }
+    }
 
     function badge(account) {
         if (account.type === 'cartao' && account.card_preview_key) {
@@ -41,11 +87,12 @@ const bankPanel = (() => {
         panel.innerHTML = `<div class="bank-strip">
             <div class="bank-brand"><span>${fluxIcon('card')}</span><div><h3>Meu Pluggy
             ${demo() ? '<small>Simulação</small>' : ''}</h3>
-            <p>${info}${state.last ? ' · Atualizado em ' + when(state.last) : ''}</p></div></div>
+            <p>${info}</p></div></div>
             <div class="bank-buttons">
             ${state.mode === 'live' ? '<button type="button" class="btn-secondary" data-bank="cards">' + fluxIcon('card') + ' Conciliar cartões</button>' : ''}
-            ${state.count ? '<button class="btn-secondary" data-bank="sync">Sincronizar agora</button>' : ''}
+            ${state.count ? `<button class="btn-secondary" data-bank="sync" ${checking?'disabled':''}>Sincronizar agora</button>` : ''}
             <button class="btn-primary" data-bank="preview">+ Conectar banco</button></div></div>
+            ${health()}
             ${feedback ? '<p role="status" class="bank-feedback">' + escapeHtml(feedback) + '</p>' : ''}
             ${state.pairs?.length ? `<details class="bank-recurring" id="bankMatches"><summary>Comparar com despesas manuais (${state.pairs.length} pares)</summary>
                 <p>Mesmo valor em até sete dias. Vincule apenas se for a mesma compra. O relatório mantém a despesa manual e o extrato original fica preservado.</p>
@@ -148,6 +195,7 @@ const bankPanel = (() => {
         button.textContent = 'Aguarde…';
         try {
             const data = await post(action, payload);
+            if (action === 'sync') checkWarning = '';
             if (action === 'preview') return preview(data.accounts);
             if (dialog.open) dialog.close();
             feedback = action === 'match' ? (data.linked ? 'Despesa vinculada. Somente o registro manual entra nos totais.' : 'Vínculo desfeito.') :
@@ -201,5 +249,5 @@ const bankPanel = (() => {
         }
         run(button, action, {accounts:selected});
     });
-    return {load, badge};
+    return {load, badge, check};
 })();

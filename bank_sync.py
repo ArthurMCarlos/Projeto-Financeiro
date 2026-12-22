@@ -1,5 +1,7 @@
 """Conciliação pessoal. Credenciais e identificadores externos ficam no servidor."""
 import hashlib
+import hmac
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import threading
@@ -16,6 +18,28 @@ from pluggy_client import BankError, Demo, Passport, TZ, money
 
 def digest(*parts):
     return hashlib.sha256('|'.join(parts).encode()).hexdigest()
+
+
+def source_stamp(meta):
+    for field in ('source_at', 'account_at'):
+        try:
+            value = datetime.fromisoformat(meta[field].replace('Z','+00:00'))
+            if value.tzinfo:
+                return value.astimezone(timezone.utc).isoformat()
+        except (AttributeError, KeyError, ValueError):
+            continue
+    return None
+
+
+def snapshot(meta):
+    return digest(str(source_stamp(meta)), str(meta.get('account_at')),
+                  str(meta.get('source_status')), str(meta['balance']))
+
+
+def bank_health(account):
+    return dict(name=account['name'], source=account.get('bank_source_at'),
+                synced=account.get('bank_sync'), status=account.get('bank_source_status'),
+                checked=account.get('bank_checked'), pending=account.get('bank_pending', []))
 
 
 def clean(name):
@@ -287,7 +311,7 @@ class Ledger:
                       linked=b.get('manual_match') == str(m['_id']))
                  for b,m in manual_pairs(expenses)
                  if b['bank_ref'] in shown or b.get('manual_match') == str(m['_id'])]
-        return dict(mode=self.mode, count=len(active),
+        return dict(mode=self.mode, count=len(active), institutions=[bank_health(a) for a in active],
                     pairs=pairs,
                     pending_transfers=pending,
                     matched_bills=matched,
@@ -305,7 +329,7 @@ class Ledger:
                      linked=str(known[k]['_id']) if k in known else None)
                 for k,m in self.catalog(client).items()]
 
-    def sync(self, client, selections=None):
+    def sync(self, client, selections=None, *, smart=False):
         known = self.linked()
         active = {k:str(a['_id']) for k,a in known.items() if a.get('bank_active')}
         if selections is None and not active:
@@ -324,13 +348,25 @@ class Ledger:
                 active[key] = local
         if not active.keys() <= catalog.keys():
             raise BankError('Uma conexão ficou indisponível. Confira a autorização no Meu Pluggy.')
+        # A alteração em uma instituição exige comparar as duas pontas de transferências.
+        if smart:
+            checked = datetime.now(timezone.utc)
+            cutoff = (checked - timedelta(hours=6)).isoformat()
+            if all(known[k].get('bank_snapshot') == snapshot(catalog[k])
+                   and (known[k].get('bank_sync') or '') > cutoff for k in active):
+                for key in active:
+                    self.save('accounts', known[key], dict(bank_checked=checked.isoformat()))
+                return None
         # Ler todas as páginas antes de modificar o histórico local.
         today = datetime.now(TZ).date()
         rows = {}
-        for key in active:
-            for entry in client.transactions(catalog[key]['remote'], today):
-                ref = digest(key, entry['key'])
-                rows[ref] = dict(entry, account=key, ref=ref)
+        def read(key):
+            return client.transactions(catalog[key]['remote'], today)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for key, entries in zip(active, pool.map(read, active)):
+                for entry in entries:
+                    ref = digest(key, entry['key'])
+                    rows[ref] = dict(entry, account=key, ref=ref)
         accounts = {}
         for key, local in active.items():
             meta = catalog[key]
@@ -410,9 +446,13 @@ class Ledger:
             totals['reconciled' if match else 'imported'] += 1
         now = datetime.now(timezone.utc).isoformat()
         for key,acc in accounts.items():
-            balance = catalog[key]['balance']
+            meta = catalog[key]
+            balance = meta['balance']
             activity = self.b.account_activity(self.uid, str(acc['_id']))
             self.save('accounts', acc, dict(balance=balance, initial_balance=money(balance-activity),
+                                           bank_snapshot=snapshot(meta), bank_source_at=source_stamp(meta),
+                                           bank_source_status=meta.get('source_status'), bank_checked=now,
+                                           bank_pending=getattr(client,'pending',{}).get(meta['remote'],[]),
                                            bank_review=review[key], bank_sync=now))
         return totals
 
@@ -455,6 +495,26 @@ def mode_for(b, uid):
     return 'off'
 
 
+def automatic(ledger):
+    """Coalesce refreshes across browser tabs, workers and the scheduled check."""
+    active = [a for a in ledger.linked().values() if a.get('bank_active')]
+    if not active:
+        return False
+    now = datetime.now(timezone.utc)
+    queue = ledger.db.bank_notifications
+    signal = queue.find_one({'_id':ledger.uid})
+    last = min(a.get('bank_checked') or '' for a in active)
+    interval = timedelta(seconds=45) if signal else timedelta(minutes=10)
+    if last > (now - interval).isoformat():
+        return False
+    result = ledger.sync(Passport(), smart=not signal)
+    if signal:
+        queue.delete_one({'_id':ledger.uid, 'event':signal['event']})
+    print('FluxyBank check accounts=%d refreshed=%s notification=%s' %
+          (len(active), result is not None, bool(signal)), flush=True)
+    return result is not None
+
+
 def install(b):
     app = b.app
 
@@ -485,7 +545,9 @@ def install(b):
             return jsonify(mode='off') if request.method == 'GET' else (jsonify(message='Integração indisponível.'),403)
         ledger = Ledger(b, uid, mode)
         if request.method == 'GET':
-            return jsonify(ledger.status())
+            response = jsonify(ledger.status())
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
         payload = request.get_json(silent=True) or {}
         action = payload.get('action')
         if mode == 'preview':
@@ -497,6 +559,8 @@ def install(b):
                 return jsonify(message=str(exc)),409
         try:
             with exclusive(ledger):
+                if action == 'check' and mode == 'live':
+                    return jsonify(refreshed=automatic(ledger))
                 if action == 'match':
                     return jsonify(ledger.link_manual(payload.get('bank'), payload.get('manual') or None))
                 if action == 'disconnect':
@@ -516,19 +580,53 @@ def install(b):
         except (KeyError, TypeError, ValueError, AttributeError):
             return jsonify(message='Resposta bancária inválida. Verifique a conexão.'),502
 
-    def scheduled():
+    def scheduled(notifications_only=False):
         uid = os.getenv('PLUGGY_OWNER_ID')
         if not uid or mode_for(b, uid) != 'live':
             return
         ledger = Ledger(b, uid, 'live')
         try:
+            if notifications_only and not ledger.db.bank_notifications.find_one({'_id':uid}):
+                return
             with exclusive(ledger):
-                active = [a for a in ledger.linked().values() if a.get('bank_active')]
-                cutoff = (datetime.now(timezone.utc)-timedelta(hours=6)).isoformat()
-                if active and min(a.get('bank_sync','') for a in active) < cutoff:
-                    ledger.sync(Passport())
+                automatic(ledger)
         except Exception:
             app.logger.warning('Sincronização bancária não concluída. Confira a conexão manualmente.')
 
+    @app.post('/api/pluggy/webhook')
+    @b.limiter.limit('60 per minute')
+    def pluggy_notification():
+        # A notification is only a wake-up hint. No payload values enter the ledger.
+        uid = os.getenv('PLUGGY_OWNER_ID')
+        if not uid or mode_for(b, uid) != 'live':
+            return '', 404
+        secret = os.getenv('PLUGGY_WEBHOOK_SECRET')
+        if secret and not hmac.compare_digest(request.headers.get('X-Fluxy-Secret','').encode(),secret.encode()):
+            return '', 401
+        if not request.content_length or request.content_length > 65536:
+            return '', 400
+        data = request.get_json(silent=True)
+        if not isinstance(data,dict):
+            return '',400
+        if data.get('event') not in ('item/updated','transactions/created','transactions/updated'):
+            return '',204
+        item = data.get('itemId')
+        items = [i.strip() for i in os.getenv('PLUGGY_ITEM_IDS','').split(',') if i.strip()]
+        if (not isinstance(item,str) or item not in items
+                or data.get('clientId') not in (None, os.getenv('PLUGGY_CLIENT_ID'))):
+            return '',204
+        # One durable, coalesced request per owner. Retry after a cold start or busy lock.
+        event = digest(item, str(data.get('eventId') or datetime.now(timezone.utc).isoformat()))
+        queue = b.db_manager.db.bank_notifications
+        if queue.find_one({'_id':uid, 'event':event}):
+            return '',204
+        queue.update_one({'_id':uid},{'$set':{'event':event}},upsert=True)
+        b._scheduler.add_job(scheduled, 'date', args=[True], id='pluggy_notify',
+                             replace_existing=True, misfire_grace_time=120)
+        return '',204
+
+    b._scheduler.add_job(scheduled, 'interval', args=[True], minutes=2, id='pluggy_retry', max_instances=1)
+    if not app.testing and os.getenv('RENDER') and os.getenv('PLUGGY_MODE') == 'live':
+        b._scheduler.add_job(scheduled, 'date', id='pluggy_wakeup', misfire_grace_time=120)
     b._scheduler.add_job(scheduled, 'interval', minutes=30, id='pluggy_read', max_instances=1)
 

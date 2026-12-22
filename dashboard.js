@@ -169,6 +169,10 @@ async function initializeApp() {
     initializeCharts();
     updateOverviewCharts();
     updateChartsTheme();
+    bankPanel.check();
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && !document.querySelector('dialog[open], .modal.active')) bankPanel.check();
+    });
 }
 
 function toggleTheme(event) {

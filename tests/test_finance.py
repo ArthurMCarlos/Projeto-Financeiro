@@ -426,6 +426,58 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(self.api('GET','bank')['count'],0)
         self.assertEqual(len(self.api('GET','accounts')['accounts']),1)
 
+    @unittest.skipUnless(os.getenv('FLUXY_TEST_MOCK')=='1','Requires simulated Mongo')
+    def test_smart_bank_check(self):
+        from bank_sync import digest
+        db = app.db_manager.db
+        names = ['itau','mercado','nubank','picpay']
+        for name in names:
+            db.accounts.insert_one(dict(user_id=self.uid,type='corrente',name=name,balance=0,
+                bank_key=digest('live',name),bank_mode='live',bank_active=True))
+        state = {'pending':True}
+        today = datetime.now(app.bank_sync.TZ).date().isoformat()
+        class Fake:
+            pending = {}
+            def accounts(self):
+                return {name:dict(name=name,balance=0,source_status='UPDATED',
+                    source_at='2026-12-21T10:00:00Z' if state['pending'] else '2026-12-22T10:00:00Z')
+                    for name in names}
+            def transactions(self,key,day):
+                if key!='itau':
+                    return []
+                row = dict(day=today,name='Mercado',value=-25)
+                self.pending[key] = [row] if state['pending'] else []
+                return [] if state['pending'] else [dict(row,key='ticket',own=False)]
+        with patch.dict(os.environ, PLUGGY_MODE='live',PLUGGY_OWNER_ID=self.uid,SECRET_KEY='test',
+                        MONGODB_URI='mock',PLUGGY_ITEM_IDS=','.join(names),PLUGGY_CLIENT_ID='client',
+                        PLUGGY_WEBHOOK_SECRET='test-hook'), patch('bank_sync.Passport',return_value=Fake()) as provider:
+            self.assertTrue(self.api('POST','bank',action='check')['refreshed'])
+            self.assertFalse(self.api('POST','bank',action='check')['refreshed'])
+            self.assertEqual(provider.call_count,1)
+            banks = self.api('GET','bank')['institutions']
+            self.assertEqual(len(banks),4)
+            self.assertEqual(sum(len(b['pending']) for b in banks),1)
+            self.assertFalse(self.api('GET','transactions')['transactions'])
+            q = dict(user_id=self.uid,bank_active=True)
+            db.accounts.update_many(q,{'$set':{'bank_checked':''}})
+            self.assertFalse(self.api('POST','bank',action='check')['refreshed'])
+            path = '/api/pluggy/webhook'
+            event = dict(event='item/updated',itemId='itau',clientId='client',eventId='evt',amount=999)
+            self.assertEqual(self.client.post(path,json=event).status_code,401)
+            headers = {'X-Fluxy-Secret':'test-hook'}
+            with patch.object(app._scheduler,'add_job') as job:
+                self.client.post(path,json=dict(event,itemId='unknown'),headers=headers)
+                job.assert_not_called()
+                self.assertEqual(self.client.post(path,json=event,headers=headers).status_code,204)
+                self.assertTrue(job.called)
+            self.assertFalse(self.api('GET','transactions')['transactions'])
+            state['pending'] = False
+            db.accounts.update_many(q,{'$set':{'bank_checked':''}})
+            self.assertTrue(self.api('POST','bank',action='check')['refreshed'])
+            self.assertFalse(any(i['pending'] for i in self.api('GET','bank')['institutions']))
+            self.assertEqual([t['expense'] for t in self.api('GET','transactions')['transactions']],[25])
+            self.assertIsNone(db.bank_notifications.find_one({'_id':self.uid}))
+
     def test_passport_adapter(self):
         from pluggy_client import Passport
         row = dict(id='abc',accountId='x',status='POSTED',currencyCode='BRL',type='DEBIT',
@@ -434,7 +486,8 @@ class FinanceTests(unittest.TestCase):
                  {'results':[dict(id='x',type='BANK',currencyCode='BRL',balance=23),
                              dict(id='y',type='CREDIT',currencyCode='BRL',balance=100)]},
                  {'results':[row],'next':'?after=abc'},
-                 {'results':[dict(row,status='PENDING'),dict(row,id='def',type='CREDIT')],'next':None}]
+                 {'results':[dict(row,status='PENDING'),dict(row,id='def',type='CREDIT'),
+                             dict(row,id='other',status='PENDING')],'next':None}]
         with patch.dict(os.environ,PLUGGY_CLIENT_ID='fake',PLUGGY_CLIENT_SECRET='fake',PLUGGY_ITEM_IDS='demo'):
             with patch.object(Passport,'request',side_effect=pages) as mock:
                 provider=Passport()
@@ -442,4 +495,5 @@ class FinanceTests(unittest.TestCase):
                 tx=provider.transactions('x',date(2026,12,2))
                 self.assertEqual([t['value'] for t in tx],[-45,45])
                 self.assertEqual(tx[0]['day'],'2026-11-30')
+                self.assertEqual(provider.pending['x'],[dict(name='Café',day='2026-11-30',value=-45)])
                 mock.assert_called_with('/v2/transactions?after=abc')

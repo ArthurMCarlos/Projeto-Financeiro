@@ -24,7 +24,7 @@ test('manual mapping survives preview and rejects duplicate destinations', () =>
         localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},
         escapeHtml:String,formatCurrency:String,showNotification(){}
     };
-    vm.runInNewContext(fs.readFileSync('bank.js','utf8').replace('return {load, badge};',
+    vm.runInNewContext(fs.readFileSync('bank.js','utf8').replace('return {load, badge, check};',
         'return {open(mode){state.mode=mode;preview([{key:"a"},{key:"b"}]);}};')+';this.panel=bankPanel;',env);
     env.panel.open('preview');
     assert.match(dialog.innerHTML,/Vincular a Principal/);
