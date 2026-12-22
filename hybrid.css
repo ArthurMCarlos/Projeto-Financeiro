@@ -22,11 +22,20 @@
 #hybridCenter footer {position:sticky;bottom:-1px;background:var(--bg-card);padding:12px 0}
 #hybridCenter footer span {margin-right:auto}
 #hybridCenter button:disabled {opacity:.55;cursor:not-allowed}
+#hybridCenter button[hidden] {display:none}
 #hybridCenter #hyRows {max-height:42dvh;overflow:auto}
 #hybridCenter #hyError:empty {display:none}
 @media(max-width:680px){
     #hybridCenter article {grid-template-columns:1fr auto}
     #hybridCenter article div:last-child {grid-column:1/-1}
     #hybridCenter section {grid-template-columns:repeat(2,1fr)}
-    #hybridCenter footer {position:static}
+    #hybridCenter #hyRows {max-height:none;overflow:visible}
+    #hybridCenter #hyTotals div:last-child {grid-column:1/-1}
+    #hybridCenter footer {bottom:-14px;gap:6px;padding:8px 0 14px;border-top:1px solid var(--border)}
+    #hybridCenter footer span {width:100%;font-size:.78rem}
+    #hybridCenter footer button {flex:1 1 auto;padding:8px;font-size:.82rem}
+    #hybridCenter .hyFilters {position:sticky;top:-14px;background:var(--bg-card);padding:10px 0;gap:6px;z-index:1}
+    #hybridCenter .hyFilters>* {flex:1 1 46%;font-size:.8rem}
+    #hybridCenter article {scroll-margin-block:125px}
+    #hybridCenter article select {text-overflow:ellipsis}
 }

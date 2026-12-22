@@ -24,12 +24,14 @@ test('central escapa descrições, simula e mantém a aplicação bloqueada',asy
             return {revision:'v1',start:'2026-09-24',end:'2026-12-22',issues:[],
                 balances:[],enabled:false,summary:{},categories:{c:'Mercado'},current:projected,projected,
                 rows:[{key:'x',kind:'Compras',day:'2026-12-15',title:'<img>',value:10,
-                    purchase:true,category:'c',choices:{keep:'Importar'}}]};
+                    detail:'Em 2026-12-07 · R$ 550.64',purchase:true,category:'c',choices:{keep:'Importar'}}]};
         }
     });
     vm.runInContext(fs.readFileSync('hybrid.js','utf8'),ctx);
     await vm.runInContext('hybridCenter.open()',ctx);
     assert.match(elements['#hyRows'].innerHTML,/&lt;img&gt;/);
+    assert.match(elements['#hyRows'].innerHTML,/07\/12\/2026/);
+    assert.match(dialog.innerHTML,/data-apply disabled hidden/);
     const item={dataset:{key:'x'},querySelector:s=>s==='[data-choice]'?{value:'keep'}:null};
     events.change({target:{closest:()=>item}});
     const click=name=>events.click({target:{closest:()=>({hasAttribute:a=>a===name})}});

@@ -1,12 +1,15 @@
 const hybridCenter = (() => {
     const dialog = document.getElementById('hybridCenter');
     const esc = value => escapeHtml(String(value ?? ''));
-    const cash = value => value == null ? '—' : 'R$ ' + formatCurrency(value);
+    const cash = value => value == null ? '—' : (value < 0 ? '−' : '') + 'R$ ' + formatCurrency(Math.abs(value));
+    const localized = value => String(value ?? '')
+        .replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, '$3/$2/$1')
+        .replace(/R\$ (\d+\.\d{2})\b/g, (_, amount) => cash(Number(amount)));
     const date = value => esc(value.split('-').reverse().join('/'));
     const call = body => apiCall('/api/bank/hybrid', {method:'POST', body:JSON.stringify(body)});
     const get = selector => dialog.querySelector(selector);
     const options = (values, selected) => Object.entries(values).map(([key,label]) =>
-        `<option value="${esc(key)}" ${key === selected ? 'selected' : ''}>${esc(label)}</option>`).join('');
+        `<option value="${esc(key)}" ${key === selected ? 'selected' : ''}>${esc(localized(label))}</option>`).join('');
     let plan, busy = false, draft = new Map(), simulated = false;
     function compare(projected) {
         get('#hyTotals').innerHTML = ['Receitas','Despesas','Resultado'].map((label,i)=>{
@@ -23,19 +26,19 @@ const hybridCenter = (() => {
         const text = get('#hySearch').value.trim().toLowerCase();
         const list = plan.rows.filter(r => (!filter || filter === r.kind) &&
             (!get('#hyTodo').checked || (Object.keys(r.choices).length && !draft.has(r.key))) &&
-            [r.title,r.detail,r.day,cash(r.value)].join(' ').toLowerCase().includes(text));
+            [r.title,localized(r.detail),r.day,localized(r.day),cash(r.value)].join(' ').toLowerCase().includes(text));
         get('#hyRows').innerHTML = list.map(r => {
             const choice = draft.get(r.key) || {};
             const canChoose = Object.keys(r.choices).length;
             const category = r.purchase && ['keep','separate'].includes(choice.choice);
             return `<article data-key="${esc(r.key)}"><div><small>${esc(r.kind)} · ${r.day ? date(r.day) : 'Posição atual'}</small>
-                <strong>${esc(r.title)}</strong><span>${esc(r.detail)}</span></div>
+                <strong>${esc(r.title)}</strong><span>${esc(localized(r.detail))}</span></div>
                 <b>${cash(r.value)}</b><div>${canChoose ? `<select aria-label="Decisão para ${esc(r.title)}" data-choice>
                 <option value="">Deixar em revisão</option>${options(r.choices,choice.choice)}</select>` : '<span>Somente consulta</span>'}
                 ${category ? `<select aria-label="Categoria" data-category><option value="">Escolha a categoria</option>
                 ${options(plan.categories,choice.category)}</select>` : ''}</div></article>`;
         }).join('') || '<p>Nenhum item para este filtro.</p>';
-        get('#hyCount').textContent = list.length+' itens · '+draft.size+' decisões selecionadas';
+        get('#hyCount').textContent = list.length+(list.length===1?' item':' itens')+' · '+draft.size+(draft.size===1?' decisão':' decisões');
     }
     function show() {
         const s = plan.summary;
@@ -54,7 +57,7 @@ const hybridCenter = (() => {
             <div id="hyRows"></div><footer><span id="hyCount" aria-live="polite"></span>
             <button class="btn-secondary" data-refresh>Atualizar</button>
             <button class="btn-primary" data-simulate>Simular decisões</button>
-            <button class="btn-secondary" data-apply disabled>Aplicar sincronização</button></footer>
+            <button class="btn-secondary" data-apply disabled ${plan.enabled ? '' : 'hidden'}>Aplicar sincronização</button></footer>
             <p role="alert" id="hyError"></p>`;
         simulated=false;
         compare(plan.projected);
