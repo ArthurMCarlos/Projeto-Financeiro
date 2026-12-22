@@ -1,0 +1,23 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Fluxy | Cópia privada</title>
+<style>body{max-width:560px;margin:10vh auto;background:#0e1013;color:white;font:16px system-ui;padding:28px}button,a{color:#0e1a24;background:#51d8ff;padding:14px 22px;border:0;border-radius:26px;font:inherit}p{line-height:1.6;color:#ccdae0}a{display:inline-block}a[hidden]{display:none}</style>
+<h1>Fluxy · Cópia privada</h1><p>Esta consulta não altera saldos, lançamentos ou vínculos. A cópia é criptografada para o computador autorizado.</p>
+<button>Preparar cópia e extratos</button><p role="status"></p><a hidden download="Fluxy-20261222-90d.fxbackup">Baixar cópia criptografada</a>
+<script>
+const button=document.querySelector('button'), label=document.querySelector('p[role]'), link=document.querySelector('a');
+const parts=[];
+button.onclick=async()=>{
+ button.disabled=true;
+ try{
+  for(let i=parts.length/2;i<9;i++){
+    label.textContent=i?'Consultando dados bancários · '+i+' de 8…':'Lendo a conta Fluxy…';
+    const resp=await fetch('/api/owner-snapshot/'+i,{method:'POST',headers:{Authorization:'Bearer '+localStorage.getItem('token')},cache:'no-store'});
+    if(!resp.ok||!resp.headers.get('content-type')?.includes('octet-stream')) throw Error('Etapa '+i+' indisponível ('+resp.status+').');
+    const payload=await resp.arrayBuffer();
+    const length=new DataView(new ArrayBuffer(4)); length.setUint32(0,payload.byteLength);
+    parts.push(length.buffer,payload);
+  }
+  link.href=URL.createObjectURL(new Blob(parts,{type:'application/octet-stream'}));link.hidden=false;
+  label.textContent='Cópia e quatro extratos preparados.';button.hidden=true;
+ }catch(e){label.textContent=e.message;button.disabled=false}
+}
+</script></html>
