@@ -626,5 +626,9 @@ def install(b):
         return '',204
 
     b._scheduler.add_job(scheduled, 'interval', args=[True], minutes=2, id='pluggy_retry', max_instances=1)
+    # Avoid a startup import during the read-only export removal deployment.
+    if (not app.testing and os.getenv('RENDER') and os.getenv('PLUGGY_MODE') == 'live'
+            and datetime.now(timezone.utc) >= datetime(2026, 12, 22, 19, 35, tzinfo=timezone.utc)):
+        b._scheduler.add_job(scheduled, 'date', id='pluggy_wakeup', misfire_grace_time=120)
     b._scheduler.add_job(scheduled, 'interval', minutes=30, id='pluggy_read', max_instances=1)
 
