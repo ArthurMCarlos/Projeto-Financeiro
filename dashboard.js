@@ -131,6 +131,7 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 async function initializeApp() {
+    const reviewOnly = new URLSearchParams(window.location.search).get('review') === '90';
     // Check authentication
     const token = localStorage.getItem('token');
     if (!token) {
@@ -160,7 +161,7 @@ async function initializeApp() {
     await loadAllData();
 
     // Check credit card resets
-    await checkCreditCardResets();
+    if (!reviewOnly) await checkCreditCardResets();
 
     // Initialize event listeners
     initializeEventListeners();
@@ -169,6 +170,11 @@ async function initializeApp() {
     initializeCharts();
     updateOverviewCharts();
     updateChartsTheme();
+    if (reviewOnly) {
+        navigateToPage('accounts');
+        await hybridCenter.open();
+        return;
+    }
     bankPanel.check();
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden && !document.querySelector('dialog[open], .modal.active')) bankPanel.check();
@@ -2063,7 +2069,7 @@ function displayAccounts() {
                 </div>
             `;
 
-            creditCardActions = `
+            creditCardActions = account.hybrid_limit_at ? '' : `
                 <button onclick="resetCreditCard('${account._id}')" class="btn-success" title="Restaurar limite do cartão">
                     Resetar limite
                 </button>

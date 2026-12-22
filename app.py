@@ -315,6 +315,8 @@ def account_cycle(user_id, account_id):
 
 
 def affects_balance(user_id, entry, field='account_id'):
+    if entry.get('card_ref'):
+        return False
     account_id = entry.get(field)
     if not account_id:
         return False
@@ -411,7 +413,7 @@ def check_and_reset_credit_cards(user_id):
             all_cards = list(accounts_collection.find({'user_id': user_id, 'type': 'cartao'}))
             credit_cards = [
                 c for c in all_cards
-                if min(c.get('closing_day', 1), days_in_month) == today
+                if not c.get('hybrid_limit_at') and min(c.get('closing_day', 1), days_in_month) == today
             ]
 
             for card in credit_cards:
@@ -992,6 +994,9 @@ def update_transaction(current_user, transaction_id):
 
     if not original:
         return jsonify({'message': 'Transação não encontrada'}), 404
+    if original.get('card_ref'):
+        if any(data.get(k, original.get(k)) != original.get(k) for k in ('account_id','expense','income','date','month')):
+            return jsonify(message='Compra sincronizada. Altere somente a descrição ou categoria.'), 409
 
     # ── 2. Montar os dados de atualização ──────────────────────────────────
     update_data = {}
@@ -1036,6 +1041,8 @@ def delete_transaction(current_user, transaction_id):
         if not transaction:
             return jsonify({'message': 'Transação não encontrada'}), 404
 
+        if transaction.get('card_ref'):
+            return jsonify(message='Compra sincronizada protegida contra exclusão.'), 409
         if affects_balance(user_id, transaction):
             expense = transaction.get('expense', 0)
             income = transaction.get('income', 0)
@@ -1558,6 +1565,8 @@ def fix_credit_card_balance(current_user, account_id):
             
             if not card:
                 return jsonify({'message': 'Cartão não encontrado'}), 404
+            if card.get('hybrid_limit_at'):
+                return jsonify(message='Atualize o limite na central de revisão.'), 409
             
             # Buscar todas as transações do cartão
             transactions = list(transactions_collection.find({
@@ -1630,6 +1639,8 @@ def check_credit_card_resets(current_user):
 @with_connection_retry(max_retries=3)
 def manual_reset_credit_card(current_user, account_id):
     user_id = str(current_user['_id'])
+    if (find_account(user_id, account_id) or {}).get('hybrid_limit_at'):
+        return jsonify(message='Atualize o limite na central de revisão.'), 409
 
     result = force_reset_credit_card(user_id, account_id)
 
@@ -2503,6 +2514,8 @@ _scheduler.add_job(
 bank_sync.install(sys.modules[__name__])
 import card_review
 card_review.install(sys.modules[__name__])
+import hybrid
+hybrid.install(sys.modules[__name__])
 _scheduler.start()
 print("✅ Scheduler de reset de cartões iniciado (roda todo dia às 00:05)")
 

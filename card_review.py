@@ -52,7 +52,7 @@ def read_item(client, item, start, today):
                 total = int(meta.get('totalInstallments') or 0)
                 n = int(meta.get('installmentNumber') or 0)
                 ref = digest(key, str(tx['id']), str(value), str(credit))
-                rows[ref] = dict(ref=ref, card=key, day=day.isoformat(), title=title, amount=value,
+                rows[ref] = dict(ref=ref, identity=digest(key, str(tx['id'])), card=key, day=day.isoformat(), title=title, amount=value,
                                  pending=tx['status']=='PENDING', credit=credit, number=n, total=total)
             suffix = page.get('next')
             if not suffix:
@@ -61,7 +61,9 @@ def read_item(client, item, start, today):
                 raise BankError('Paginação inválida.')
         else:
             raise BankError('Consulta incompleta.')
-        cards.append(dict(key=key, bank=bank, rows=list(rows.values())))
+        limits = a.get('creditData') or {}
+        cards.append(dict(key=key, bank=bank, rows=list(rows.values()),
+                          limit=limits.get('creditLimit'), available=limits.get('availableCreditLimit')))
     return cards
 
 

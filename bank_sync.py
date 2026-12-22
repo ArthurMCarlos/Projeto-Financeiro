@@ -126,6 +126,8 @@ def expense_view(rows, accounts, categories):
     resolved = {str(b['_id']) for b,m in manual_pairs(rows)
                 if b.get('manual_match') == str(m['_id'])}
     for row in rows:
+        if row.get('hybrid_bill'):
+            continue
         if row.get('bank_ref'):
             if str(row.get('_id')) in resolved:
                 continue
@@ -180,11 +182,24 @@ def transfer_view(uid, expenses, incomes, accounts, transfers=()):
     excluded = set()
     history = list(transfers)
     used = set()
+    credits = {r['bank_ref']:r for r in incomes if r.get('hybrid_pair')}
+    for debit in expenses:
+        credit = credits.get(debit.get('hybrid_pair'))
+        if not credit or credit['hybrid_pair'] != debit.get('bank_ref'):
+            continue
+        src, dst = debit.get('account_id'), credit.get('account_id')
+        if src == dst or src not in names or dst not in names or debit.get('expense') != credit.get('amount'):
+            continue
+        excluded.update((debit['bank_ref'], credit['bank_ref']))
+        used.add(len(history))
+        history.append(dict(bank_pair=True, date=debit['date'], amount=debit['expense'],
+                            from_account_id=src, to_account_id=dst, from_account_name=names[src],
+                            to_account_name=names[dst], description='Pix próprio conciliado'))
     for side, rows, label, field, prefixes in (
         (0, expenses, 'reason', 'expense', ('pix enviado ', 'transferencia enviada pelo pix ')),
         (1, incomes, 'source', 'amount', ('pix recebido ', 'transferencia recebida '))):
         for row in rows:
-            if not row.get('bank_ref') or row.get('account_id') not in names or not row.get('date'):
+            if not row.get('bank_ref') or row['bank_ref'] in excluded or row.get('account_id') not in names or not row.get('date'):
                 continue
             title = clean(row.get(label) or '')
             reserve = reserve_name(title, side)
@@ -430,7 +445,7 @@ class Ledger:
             match = next((r for r in candidates if r.get('account_id') == account_id
                           and r['date'] == row['day'] and clean(r.get(label) or '') == clean(row['name'])), None)
             if not match and candidates:
-                review[row['account']].append(dict(day=row['day'], name=row['name'], value=row['value'],
+                review[row['account']].append(dict(ref=ref, day=row['day'], name=row['name'], value=row['value'],
                     account=accounts[row['account']]['name']))
                 continue
             fields = {'bank_ref':ref}
@@ -626,9 +641,6 @@ def install(b):
         return '',204
 
     b._scheduler.add_job(scheduled, 'interval', args=[True], minutes=2, id='pluggy_retry', max_instances=1)
-    # Avoid a startup import during the read-only export removal deployment.
-    if (not app.testing and os.getenv('RENDER') and os.getenv('PLUGGY_MODE') == 'live'
-            and datetime.now(timezone.utc) >= datetime(2026, 12, 22, 19, 35, tzinfo=timezone.utc)):
-        b._scheduler.add_job(scheduled, 'date', id='pluggy_wakeup', misfire_grace_time=120)
+    # A deploy or cold start for a review must not trigger a bank import.
     b._scheduler.add_job(scheduled, 'interval', minutes=30, id='pluggy_read', max_instances=1)
 

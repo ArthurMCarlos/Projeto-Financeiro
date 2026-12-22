@@ -61,7 +61,8 @@ const bankPanel = (() => {
 
     function badge(account) {
         if (account.type === 'cartao' && account.card_preview_key) {
-            return '<small class="bank-caption">Meu Pluggy · Vinculado sem sincronização</small>';
+            return '<small class="bank-caption">Meu Pluggy · ' +
+                (account.hybrid_limit_at ? 'Limite sincronizado' : 'Revisão de compras') + '</small>';
         }
         if (!account.bank_key) return '<small class="bank-caption">Manual</small>';
         const source = account.bank_mode === 'demo' ? 'Simulação' : 'Meu Pluggy';
@@ -89,6 +90,7 @@ const bankPanel = (() => {
             ${demo() ? '<small>Simulação</small>' : ''}</h3>
             <p>${info}</p></div></div>
             <div class="bank-buttons">
+            ${state.mode === 'live' && state.count ? '<button class="btn-primary" data-bank="hybrid">Central de revisão · 90 dias</button>' : ''}
             ${state.mode === 'live' ? '<button type="button" class="btn-secondary" data-bank="cards">' + fluxIcon('card') + ' Conciliar cartões</button>' : ''}
             ${state.count ? `<button class="btn-secondary" data-bank="sync" ${checking?'disabled':''}>Sincronizar agora</button>` : ''}
             <button class="btn-primary" data-bank="preview">+ Conectar banco</button></div></div>
@@ -222,6 +224,7 @@ const bankPanel = (() => {
         const button = event.target.closest('[data-bank],[data-unlink]');
         if (!button || busy) return;
         if (button.dataset.bank === 'cards') return cardCenter.open();
+        if (button.dataset.bank === 'hybrid') return hybridCenter.open();
         if (button.dataset.unlink) {
             if (confirm('Parar de sincronizar esta conta? O histórico será mantido. Para revogar o consentimento, use o Meu Pluggy ou o app do banco.')) {
                 run(button, 'disconnect', {key:button.dataset.unlink});

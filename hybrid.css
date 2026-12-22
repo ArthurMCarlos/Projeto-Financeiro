@@ -1,0 +1,32 @@
+#hybridCenter {
+    margin:auto; width:min(1080px,96vw); max-width:none; max-height:94dvh;
+    padding:clamp(14px,2vw,26px); border:1px solid var(--border); border-radius:24px;
+    color:var(--text-primary); background:var(--bg-card); font-size:.9rem; line-height:1.45;
+    overscroll-behavior:contain;
+}
+#hybridCenter::backdrop {background:#02080eb0; backdrop-filter:blur(4px)}
+#hybridCenter :is(header,footer,.hyFilters) {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#hybridCenter :is(header,footer) {justify-content:space-between}
+#hybridCenter :is(p,span,small) {color:var(--text-secondary)}
+#hybridCenter p {margin:12px 0}
+#hybridCenter section {display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+#hybridCenter section div {padding:14px;border-radius:16px;background:var(--bg-secondary);border:1px solid var(--border)}
+#hybridCenter strong {display:block;overflow-wrap:anywhere}
+#hybridCenter section strong {font-size:1.2rem}
+#hybridCenter :is(select,input[type=search]) {width:100%;min-width:0;padding:10px;border-radius:14px;background:var(--bg-card);color:inherit;border:1px solid var(--border)}
+#hybridCenter .hyFilters>* {flex:1 1 160px}
+#hybridCenter article {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,32%);gap:14px;align-items:center;padding:15px 0;border-bottom:1px solid var(--border)}
+#hybridCenter article div {min-width:0;overflow-wrap:anywhere}
+#hybridCenter article b {font-variant-numeric:tabular-nums}
+#hybridCenter select+select {margin-top:6px}
+#hybridCenter footer {position:sticky;bottom:-1px;background:var(--bg-card);padding:12px 0}
+#hybridCenter footer span {margin-right:auto}
+#hybridCenter button:disabled {opacity:.55;cursor:not-allowed}
+#hybridCenter #hyRows {max-height:42dvh;overflow:auto}
+#hybridCenter #hyError:empty {display:none}
+@media(max-width:680px){
+    #hybridCenter article {grid-template-columns:1fr auto}
+    #hybridCenter article div:last-child {grid-column:1/-1}
+    #hybridCenter section {grid-template-columns:repeat(2,1fr)}
+    #hybridCenter footer {position:static}
+}
