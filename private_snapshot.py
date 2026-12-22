@@ -130,7 +130,22 @@ def extras(uid, idx):
                 card['bills']=pages('/bills',dict(accountId=acc['id']),'bills')
     investments=pages('/investments',dict(itemId=item),'investments')
     for inv in investments:
-        inv['movements']=pages('/investments/'+quote(inv['id'],safe='')+'/transactions',dict(dateFrom=start,dateTo=today),'movements')
+        path='/v2/investments/'+quote(inv['id'],safe='')+'/transactions'
+        suffix='?'+urlencode(dict(dateFrom=start,dateTo=today))
+        inv['movements']=[]
+        try:
+            for _ in range(50):
+                part=client.request(path+suffix)
+                inv['movements'].extend(part['results'])
+                suffix=part.get('next')
+                if not suffix:
+                    break
+                if not suffix.startswith('?'):
+                    raise ValueError()
+            else:
+                errors.append('incomplete')
+        except Exception as exc:
+            errors.append('movements '+str(getattr(exc.__context__,'code',type(exc).__name__)))
     return dict(cards=cards, investments=investments, errors=errors,start=str(start),end=str(today))
 
 
