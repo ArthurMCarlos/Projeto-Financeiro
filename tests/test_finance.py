@@ -45,6 +45,19 @@ class FinanceTests(unittest.TestCase):
         return self.api('POST','transactions', account_id=key, month='2026-12',
                         category_id=category['_id'], reason='Mercado', expense=amount)
 
+    def test_market_debit_category(self):
+        from bank_sync import classify, clean, expense_view
+        cats = {'mercado':'m', 'outros':'o', 'alimentacao':'a'}
+        name = 'Compra débito Mercado Salmos 2 Ltda'
+        self.assertEqual(classify(name,cats,{}),'m')
+        self.assertEqual(classify(name,cats,{clean(name):'a'}),'a')
+        for other in ['Mercado Pago', 'Mercado Livre', 'Mercado Salmosonline']:
+            self.assertNotEqual(classify(other,cats,{}),'m')
+        categories = [dict(name=k,_id=v) for k,v in cats.items()]
+        row = dict(reason=name,bank_ref='test',category_id='o',bank_category='o')
+        visible, _ = expense_view([row,dict(row,category_id='a'),dict(row,bank_ref=None)],[],categories)
+        self.assertEqual([r['category_id'] for r in visible],['m','a','o'])
+
     def test_opening_and_transfers(self):
         a, b = self.account(950), self.account(20)
         self.api('POST','incomes', account_id=a, source='Teste', amount=50, month='2026-12')

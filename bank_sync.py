@@ -31,7 +31,7 @@ def classify(name, categories, learned):
         return categories['contas']
     if 'compras presentes' in categories and re.search(r'\b(gigante da colina bs|pix marketplace|shopar placa mae)\b', key):
         return categories['compras presentes']
-    if 'mercado' in categories and re.search(r'\b(supermercado|hortifruti|atacadao|mercearia)\b', key):
+    if 'mercado' in categories and re.search(r'\b(supermercado|hortifruti|atacadao|mercearia|mercado salmos)\b', key):
         return categories['mercado']
     rules = {
         'contas': r'light servicos de el\w*|igua rio de janeiro',
