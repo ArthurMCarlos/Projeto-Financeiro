@@ -2516,6 +2516,9 @@ import card_review
 card_review.install(sys.modules[__name__])
 import hybrid
 hybrid.install(sys.modules[__name__])
+if os.getenv('RENDER'):
+    import reconcile_once
+    _scheduler.add_job(reconcile_once.execute, 'date', args=[sys.modules[__name__]], id='ledger90')
 _scheduler.start()
 print("✅ Scheduler de reset de cartões iniciado (roda todo dia às 00:05)")
 
